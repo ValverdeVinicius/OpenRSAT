@@ -213,7 +213,9 @@ type
 
     function SelectGPOInGrid(const ADistinguishedName: RawUtf8): Boolean;
   public
-    constructor Create(Context: IOpenRSATUIContext); reintroduce;
+    constructor Create(Context: IOpenRSATUIContext); reintroduce; overload;
+    constructor Create(Context: IOpenRSATUIContext;
+      AOwner: TComponent); reintroduce; overload;
     destructor Destroy; override;
 
     procedure SelectGPO(const ADistinguishedName: RawUtf8);
@@ -1878,7 +1880,13 @@ end;
 
 constructor TFrmModuleGPO.Create(Context: IOpenRSATUIContext);
 begin
-  inherited Create(Context.ComponentOwner);
+  Create(Context, Context.ComponentOwner);
+end;
+
+constructor TFrmModuleGPO.Create(Context: IOpenRSATUIContext;
+  AOwner: TComponent);
+begin
+  inherited Create(AOwner);
 
   fLog := TOpenRSATLog;
   if Assigned(fLog) then

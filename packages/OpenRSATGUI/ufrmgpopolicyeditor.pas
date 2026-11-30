@@ -88,6 +88,7 @@ type
     constructor Create(AOwner: TComponent; ATemplates: TADMXTemplates;
       AMachinePol, AUserPol: TGPRegPol;
       const AInitialPath: RawUtf8 = ''); reintroduce;
+    destructor Destroy; override;
 
     property MachineModified: Boolean read fMachineModified;
     property UserModified: Boolean read fUserModified;
@@ -208,6 +209,32 @@ begin
       'Select the folder that contains the ADMX/ADML files, or check that ' +
       'the ADMX Central Store is available on the SYSVOL.';
   end;
+end;
+
+destructor TFrmGPOPolicyEditor.Destroy;
+begin
+  // The LCL fires OnChange/OnSelectItem while the child controls are being
+  // destroyed; the handlers access the element panel and the current policy.
+  // Disable them before the controls go away.
+  fLoading := True;
+  if Assigned(fTree) then
+    fTree.OnChange := nil;
+  if Assigned(fPolicyList) then
+    fPolicyList.OnSelectItem := nil;
+  if Assigned(fStatusGroup) then
+    fStatusGroup.OnClick := nil;
+  if Assigned(fApplyButton) then
+    fApplyButton.OnClick := nil;
+  if Assigned(fCloseButton) then
+    fCloseButton.OnClick := nil;
+  if Assigned(fBrowseButton) then
+    fBrowseButton.OnClick := nil;
+  if Assigned(fReloadButton) then
+    fReloadButton.OnClick := nil;
+
+  FreeAndNil(fCurrentConfig);
+
+  inherited Destroy;
 end;
 
 procedure TFrmGPOPolicyEditor.BuildControls;

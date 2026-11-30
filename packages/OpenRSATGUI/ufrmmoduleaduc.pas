@@ -3675,7 +3675,10 @@ begin
   TreeADUC.OnEnter := @SelectionControlEnter;
 
   fGPOEditorVisible := False;
-  fGPOFrame := TFrmModuleGPO.Create(fIContext);
+  // The GPO frame is parented to Panel_GPO and must also be owned by this
+  // ADUC frame. If it is owned by the main form, the main form may destroy it
+  // before ADUC and the FreeAndNil(fGPOFrame) below would touch freed memory.
+  fGPOFrame := TFrmModuleGPO.Create(fIContext, Self);
   fGPOFrame.Parent := Panel_GPO;
   fGPOFrame.Align := alClient;
   fGPOFrame.Panel_Left.Visible := False;
