@@ -52,7 +52,9 @@ type
     fReloadButton: TButton;
     fTree: TTreeView;
     fSplitter: TSplitter;
+    fRightPanel: TPanel;
     fPolicyList: TListView;
+    fGridSplitter: TSplitter;
     fExplain: TMemo;
     fStatusGroup: TRadioGroup;
     fScrollBox: TScrollBox;
@@ -297,6 +299,13 @@ begin
   fStatusLabel.Layout := tlCenter;
   fStatusLabel.Caption := '';
 
+  // The LCL aligns the last created control first: create the splitter before
+  // the tree so the tree stays on the left and the splitter on its right.
+  fSplitter := TSplitter.Create(Self);
+  fSplitter.Parent := Self;
+  fSplitter.Align := alLeft;
+  fSplitter.Width := 5;
+
   fTree := TTreeView.Create(Self);
   fTree.Parent := Self;
   fTree.Align := alLeft;
@@ -305,15 +314,50 @@ begin
   fTree.HideSelection := False;
   fTree.OnChange := @TreeChanged;
 
-  fSplitter := TSplitter.Create(Self);
-  fSplitter.Parent := Self;
-  fSplitter.Align := alLeft;
-  fSplitter.Width := 5;
+  // Right side container. Its children are created bottom-to-top so the
+  // alTop alignment puts the policy list on top and the element editor last.
+  fRightPanel := TPanel.Create(Self);
+  fRightPanel.Parent := Self;
+  fRightPanel.Align := alClient;
+  fRightPanel.BevelOuter := bvNone;
+
+  fScrollBox := TScrollBox.Create(Self);
+  fScrollBox.Parent := fRightPanel;
+  fScrollBox.Align := alClient;
+  fScrollBox.BorderStyle := bsNone;
+
+  fStatusGroup := TRadioGroup.Create(Self);
+  fStatusGroup.Parent := fRightPanel;
+  fStatusGroup.Align := alTop;
+  fStatusGroup.Height := 64;
+  fStatusGroup.Caption := 'Policy state';
+  fStatusGroup.Columns := 3;
+  fStatusGroup.Items.Add('Not Configured');
+  fStatusGroup.Items.Add('Enabled');
+  fStatusGroup.Items.Add('Disabled');
+  fStatusGroup.ItemIndex := 0;
+  fStatusGroup.OnClick := @StateChanged;
+
+  fExplain := TMemo.Create(Self);
+  fExplain.Parent := fRightPanel;
+  fExplain.Align := alTop;
+  fExplain.Height := 120;
+  fExplain.ReadOnly := True;
+  fExplain.ScrollBars := ssVertical;
+
+  // Horizontal splitter: drag it to make the policy list taller/shorter.
+  fGridSplitter := TSplitter.Create(Self);
+  fGridSplitter.Parent := fRightPanel;
+  fGridSplitter.Align := alTop;
+  fGridSplitter.Height := 5;
+  fGridSplitter.Cursor := crVSplit;
+  fGridSplitter.MinSize := 100;
+  fGridSplitter.ResizeAnchor := akTop;
 
   fPolicyList := TListView.Create(Self);
-  fPolicyList.Parent := Self;
+  fPolicyList.Parent := fRightPanel;
   fPolicyList.Align := alTop;
-  fPolicyList.Height := 260;
+  fPolicyList.Height := 320;
   fPolicyList.ViewStyle := vsReport;
   fPolicyList.RowSelect := True;
   fPolicyList.ReadOnly := True;
@@ -329,30 +373,6 @@ begin
     Caption := 'State';
     Width := 140;
   end;
-
-  fExplain := TMemo.Create(Self);
-  fExplain.Parent := Self;
-  fExplain.Align := alTop;
-  fExplain.Height := 120;
-  fExplain.ReadOnly := True;
-  fExplain.ScrollBars := ssVertical;
-
-  fStatusGroup := TRadioGroup.Create(Self);
-  fStatusGroup.Parent := Self;
-  fStatusGroup.Align := alTop;
-  fStatusGroup.Height := 64;
-  fStatusGroup.Caption := 'Policy state';
-  fStatusGroup.Columns := 3;
-  fStatusGroup.Items.Add('Not Configured');
-  fStatusGroup.Items.Add('Enabled');
-  fStatusGroup.Items.Add('Disabled');
-  fStatusGroup.ItemIndex := 0;
-  fStatusGroup.OnClick := @StateChanged;
-
-  fScrollBox := TScrollBox.Create(Self);
-  fScrollBox.Parent := Self;
-  fScrollBox.Align := alClient;
-  fScrollBox.BorderStyle := bsNone;
 
   fElementPanel := TPanel.Create(Self);
   fElementPanel.Parent := fScrollBox;

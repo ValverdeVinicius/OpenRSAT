@@ -271,17 +271,17 @@ object FrmModuleGPO: TFrmModuleGPO
         Left = 0
         Height = 430
         Top = 34
-        Width = 250
+        Width = 420
         Align = alLeft
         BevelOuter = bvNone
         ClientHeight = 430
-        ClientWidth = 260
+        ClientWidth = 420
         TabOrder = 1
         object TisGrid_Parameters: TTisGrid
           Left = 0
           Height = 336
           Top = 0
-          Width = 260
+          Width = 418
           Align = alClient
           Header.AutoSizeIndex = -1
           Header.Columns = <          
@@ -289,21 +289,21 @@ object FrmModuleGPO: TFrmModuleGPO
               Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
               Position = 0
               Text = 'Parameter'
-              Width = 110
+              Width = 150
               PropertyName = 'name'
             end          
             item
               Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
               Position = 1
               Text = 'Value'
-              Width = 110
+              Width = 200
               PropertyName = 'value'
             end          
             item
               Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
               Position = 2
               Text = 'Staged'
-              Width = 40
+              Width = 60
               PropertyName = 'staged'
             end>
           Header.DefaultHeight = 18
@@ -322,10 +322,11 @@ object FrmModuleGPO: TFrmModuleGPO
         end
       end
       object Splitter_Configuration: TSplitter
-        Left = 250
+        Left = 420
         Height = 430
         Top = 34
         Width = 5
+        Align = alLeft
       end
       object Panel_ConfigurationEditor: TPanel
         Left = 265
