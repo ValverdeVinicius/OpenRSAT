@@ -638,7 +638,8 @@ begin
 
       // Never persist the temporary Central Store copy as the user setting,
       // and only remember a folder that really contains ADMX files.
-      if ADMXPathHasTemplates(Editor.TemplatesPath) and
+      if Editor.TemplatesPathChanged and
+         ADMXPathHasTemplates(Editor.TemplatesPath) and
          (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
          (Pos(IncludeTrailingPathDelimiter(GetTempDir),
            Editor.TemplatesPath) <> 1) then

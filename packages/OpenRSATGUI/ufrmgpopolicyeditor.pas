@@ -38,6 +38,7 @@ type
     fMachineModified: Boolean;
     fUserModified: Boolean;
     fTemplatesPath: RawUtf8;
+    fPathChanged: Boolean;
 
     fCurrentPolicy: TADMXPolicy;
     fCurrentConfig: TADMXPolicyConfig;
@@ -91,6 +92,7 @@ type
     property MachineModified: Boolean read fMachineModified;
     property UserModified: Boolean read fUserModified;
     property TemplatesPath: RawUtf8 read fTemplatesPath;
+    property TemplatesPathChanged: Boolean read fPathChanged;
   end;
 
 /// Default directory looked up for the ADMX/ADML files.
@@ -185,6 +187,7 @@ begin
 
   BuildControls;
 
+  fPathChanged := False;
   if (AInitialPath <> '') then
     fTemplatesPath := AInitialPath
   else
@@ -913,12 +916,14 @@ begin
     InitialDirectory, SelectedDirectory) then
   begin
     fPathEdit.Text := SelectedDirectory;
+    fPathChanged := True;
     LoadTemplates;
   end;
 end;
 
 procedure TFrmGPOPolicyEditor.ReloadClick(Sender: TObject);
 begin
+  fPathChanged := True;
   LoadTemplates;
 end;
 
