@@ -132,9 +132,15 @@ type
     function ReadRegistryPol(AGPO: TGPO; AUserSide: Boolean;
       out APol: TGPRegPol): Boolean;
 
-    /// Write a Registry.pol of a side (User or Machine) of a GPO.
-    function WriteRegistryPol(AGPO: TGPO; AUserSide: Boolean;
-      const APol: TGPRegPol): Boolean;
+    /// Write a Registry.pol of a side (User or Machine) of a GPO.
+    function WriteRegistryPol(AGPO: TGPO; AUserSide: Boolean;
+      const APol: TGPRegPol): Boolean;
+
+    /// Download the ADMX Central Store (Policies\PolicyDefinitions) of the
+    /// domain from the SYSVOL into ADestination.
+    /// ALocalPath receives the directory containing the *.admx files.
+    function FetchPolicyDefinitions(const ADestination: RawUtf8;
+      out ALocalPath: RawUtf8): Boolean;
   end;
 
 /// Relative path of the Registry.pol of a side (User or Machine).
@@ -983,9 +989,173 @@ begin
     fLog.Add.Log(sllTrace, 'Write % Registry.pol of GPO "%"',
       [GetRegistryPolPath(AUserSide), AGPO.DisplayName], Self);
 
-  result := WriteFile(AGPO, GetRegistryPolPath(AUserSide), APol.SaveToBytes);
-end;
-
+  result := WriteFile(AGPO, GetRegistryPolPath(AUserSide), APol.SaveToBytes);
+end;
+
+function TGPTCore.FetchPolicyDefinitions(const ADestination: RawUtf8;
+  out ALocalPath: RawUtf8): Boolean;
+{$IFNDEF WINDOWS}
+var
+  ExePath, ShareUrl, Credentials, RemoteDirectory, TarFile: RawUtf8;
+  UseKerberos: Boolean;
+  TarOutput, ExtractOutput, Candidate: RawUtf8;
+  SearchRec: TSearchRec;
+
+  function RunTool(const AExe: RawUtf8; const AParams: array of RawUtf8;
+    out AOutput: RawUtf8): Boolean;
+  var
+    Process: TProcess;
+    Stream: TStringStream;
+    Param: RawUtf8;
+  begin
+    result := False;
+    AOutput := '';
+    Process := TProcess.Create(nil);
+    Stream := TStringStream.Create('');
+    try
+      Process.Executable := AExe;
+      for Param in AParams do
+        Process.Parameters.Add(Param);
+      Process.Options := [poUsePipes, poStderrToOutPut];
+      Process.ShowWindow := swoHIDE;
+      try
+        Process.Execute;
+        Stream.CopyFrom(Process.Output, 0);
+        Process.WaitOnExit;
+      except
+        on E: Exception do
+        begin
+          AOutput := E.Message;
+          Exit;
+        end;
+      end;
+      AOutput := Trim(Utf8Sanitize(Stream.DataString));
+      result := (Process.ExitStatus = 0);
+    finally
+      Stream.Free;
+      Process.Free;
+    end;
+  end;
+
+  function ContainsAdmx(const ADirectory: RawUtf8): Boolean;
+  var
+    Rec: TSearchRec;
+  begin
+    result := False;
+    if (FindFirst(IncludeTrailingPathDelimiter(ADirectory) + '*.admx',
+      faAnyFile, Rec) = 0) then
+    begin
+      result := (Rec.Name <> '.') and (Rec.Name <> '..');
+      FindClose(Rec);
+    end;
+  end;
+{$ENDIF}
+begin
+  result := False;
+  ALocalPath := '';
+  fLastError := '';
+
+  {$IFDEF WINDOWS}
+  // On Windows the local PolicyDefinitions folder is the normal source; the
+  // editor can browse to the Central Store UNC path when needed.
+  fLastError := 'The Central Store import is not needed on Windows: ' +
+    'use the local PolicyDefinitions folder.';
+  {$ELSE}
+  ExePath := FindSmbClient;
+  if (ExePath = '') then
+  begin
+    fLastError := 'smbclient not found in the PATH. Install the samba-client package.';
+    Exit;
+  end;
+
+  ShareUrl := GetShareUrl(GetCredentials = '');
+  if (ShareUrl = '') then
+  begin
+    fLastError := 'No SYSVOL share URL available.';
+    Exit;
+  end;
+
+  ForceDirectories(ADestination);
+  if not DirectoryExists(ADestination) then
+  begin
+    fLastError := FormatUtf8('Unable to create "%"', [ADestination]);
+    Exit;
+  end;
+
+  TarFile := IncludeTrailingPathDelimiter(GetTempDir) +
+    'openrsat-policydefinitions-' + IntToStr(GetProcessID) + '.tar';
+  SysUtils.DeleteFile(TarFile);
+
+  Credentials := GetCredentials;
+  UseKerberos := (Credentials = '');
+  RemoteDirectory := FormatUtf8('%\Policies', [GetDomainName]);
+
+  if UseKerberos then
+    result := RunTool(ExePath, [ShareUrl, '-k', '-D', RemoteDirectory,
+      '-Tc', TarFile, 'PolicyDefinitions'], TarOutput)
+  else
+    result := RunTool(ExePath, [ShareUrl, '-U', Credentials, '-D',
+      RemoteDirectory, '-Tc', TarFile, 'PolicyDefinitions'], TarOutput);
+
+  if not result then
+  begin
+    fLastError := FormatUtf8('Unable to read the Central Store from "%": %',
+      [ShareUrl, TarOutput]);
+    SysUtils.DeleteFile(TarFile);
+    Exit;
+  end;
+
+  if FileExists('/bin/tar') then
+    result := RunTool('/bin/tar', ['-xf', TarFile, '-C', ADestination],
+      ExtractOutput)
+  else
+    result := RunTool('tar', ['-xf', TarFile, '-C', ADestination],
+      ExtractOutput);
+  SysUtils.DeleteFile(TarFile);
+
+  if not result then
+  begin
+    fLastError := FormatUtf8('Unable to extract the Central Store: %',
+      [ExtractOutput]);
+    Exit;
+  end;
+
+  // Find the directory that actually contains the *.admx files.
+  Candidate := IncludeTrailingPathDelimiter(ADestination) + 'PolicyDefinitions';
+  if DirectoryExists(Candidate) and ContainsAdmx(Candidate) then
+    ALocalPath := Candidate
+  else if ContainsAdmx(ADestination) then
+    ALocalPath := ADestination
+  else if (FindFirst(IncludeTrailingPathDelimiter(ADestination) + '*',
+    faAnyFile, SearchRec) = 0) then
+  try
+    repeat
+      if (SearchRec.Name = '.') or (SearchRec.Name = '..') then
+        Continue;
+      if ((SearchRec.Attr and faDirectory) <> 0) then
+      begin
+        Candidate := IncludeTrailingPathDelimiter(ADestination) +
+          SearchRec.Name;
+        if ContainsAdmx(Candidate) then
+        begin
+          ALocalPath := Candidate;
+          Break;
+        end;
+      end;
+    until (FindNext(SearchRec) <> 0);
+  finally
+    FindClose(SearchRec);
+  end;
+
+  result := (ALocalPath <> '');
+  if not result then
+    fLastError := FormatUtf8(
+      'No *.admx file found in the Central Store copied to "%"',
+      [ADestination]);
+  {$ENDIF}
+end;
+
+
 function ParseGptIni(const AContent: RawUtf8): TGptIni;
 var
   Lines: TStringList;

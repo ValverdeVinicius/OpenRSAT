@@ -14,9 +14,9 @@ uses
   unittest.ugeneratekeytab,
   unittest.uviewkeytabpresenter,
   unittest.udoublelistlogic,
-  unittest.uscheduling,
   unittest.udns,
-  unittest.ugpocore;
+  unittest.ugpocore,
+  unittest.uadmxtemplates;
 
 type
 
@@ -41,9 +41,9 @@ begin
     TUnitTestGenerateKeyTab,
     TUnitTestViewKeyTabPresenter,
     TUnitTestDoubleListLogic,
-    TUnitTestScheduling,
     TUnitTestDNS,
-    TUnitTestGPOCore
+    TUnitTestGPOCore,
+    TUnitTestADMXTemplates
   ]);
 end;
 

@@ -481,6 +481,7 @@ resourcestring
   rsGPOElementsCount = 'Total: % elements';
   rsGPOActionRefresh = 'Refresh';
   rsGPOActionCreate = 'New GPO';
+  rsGPOActionLink = 'Link GPO';
   rsGPOActionDuplicate = 'Duplicate';
   rsGPOActionDuplicateNotImplemented = 'Duplicating a GPO is not implemented yet.';
   rsGPOConfigurationDescription = 'Description';

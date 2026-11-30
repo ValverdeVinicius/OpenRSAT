@@ -69,8 +69,20 @@ object FrmModuleGPO: TFrmModuleGPO
         Top = 2
         Style = tbsSeparator
       end
-      object ToolButton_Delete: TToolButton
+      object ToolButton_PolicyEditor: TToolButton
         Left = 214
+        Top = 2
+        Action = Action_PolicyEditor
+        Style = tbsButton
+      end
+      object ToolButton_Link: TToolButton
+        Left = 271
+        Top = 2
+        Action = Action_Link
+        Style = tbsButton
+      end
+      object ToolButton_Delete: TToolButton
+        Left = 328
         Top = 2
         Action = Action_Delete
         Style = tbsButton
@@ -1018,6 +1030,20 @@ object FrmModuleGPO: TFrmModuleGPO
       ImageIndex = 10
       OnExecute = Action_DuplicateExecute
       OnUpdate = Action_DuplicateUpdate
+    end
+    object Action_Link: TAction
+      Category = 'GPO'
+      Caption = 'Action_Link'
+      ImageIndex = 9
+      OnExecute = Action_LinkExecute
+      OnUpdate = Action_LinkUpdate
+    end
+    object Action_PolicyEditor: TAction
+      Category = 'GPO'
+      Caption = 'Action_PolicyEditor'
+      ImageIndex = 8
+      OnExecute = Action_PolicyEditorExecute
+      OnUpdate = Action_PolicyEditorUpdate
     end
     object Action_Delete: TAction
       Category = 'GPO'

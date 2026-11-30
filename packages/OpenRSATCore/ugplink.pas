@@ -223,7 +223,8 @@ begin
       c := Length(fGPLinks);
       SetLength(fGPLinks, c + 1);
       fGPLinks[c].DistinguishedName := Elements[i];
-      fGPLinks[c].Flag := 1;
+      // Flag 0 = link enabled, 1 = disabled, 2 = enforced.
+      fGPLinks[c].Flag := 0;
     end;
 end;
 

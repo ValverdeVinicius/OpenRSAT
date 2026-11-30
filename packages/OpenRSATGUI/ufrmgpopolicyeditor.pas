@@ -1,0 +1,864 @@
+unit ufrmgpopolicyeditor;
+
+{$mode objfpc}{$H+}
+
+// Group Policy Management Editor equivalent: browses the ADMX categories and
+// policies, edits the elements of a policy and writes the result to the
+// Computer or User Registry.pol of the selected GPO.
+
+interface
+
+uses
+  Classes,
+  SysUtils,
+  Forms,
+  Controls,
+  StdCtrls,
+  ComCtrls,
+  ExtCtrls,
+  Dialogs,
+  Spin,
+  Graphics,
+  LCLType,
+  mormot.core.base,
+  mormot.core.text,
+  uadmxtemplates,
+  ugpocore,
+  ugpregpol;
+
+type
+
+  { TFrmGPOPolicyEditor }
+
+  TFrmGPOPolicyEditor = class(TForm)
+  private
+    fTemplates: TADMXTemplates;
+    fMachinePol: TGPRegPol;
+    fUserPol: TGPRegPol;
+    fMachineModified: Boolean;
+    fUserModified: Boolean;
+    fTemplatesPath: RawUtf8;
+
+    fCurrentPolicy: TADMXPolicy;
+    fCurrentConfig: TADMXPolicyConfig;
+    fElementIDs: array of RawUtf8;
+    fElementControls: array of TControl;
+
+    fTopPanel: TPanel;
+    fPathLabel: TLabel;
+    fPathEdit: TEdit;
+    fBrowseButton: TButton;
+    fReloadButton: TButton;
+    fTree: TTreeView;
+    fPolicyList: TListView;
+    fExplain: TMemo;
+    fStatusGroup: TRadioGroup;
+    fScrollBox: TScrollBox;
+    fElementPanel: TPanel;
+    fBottomPanel: TPanel;
+    fApplyButton: TButton;
+    fCloseButton: TButton;
+    fStatusLabel: TLabel;
+    fLoading: Boolean;
+
+    procedure BuildControls;
+    procedure BuildTree;
+    procedure AddCategories(ARoot: TTreeNode; AClass: TADMXPolicyClass);
+    procedure FillPolicyList;
+    procedure TreeChanged(Sender: TObject; Node: TTreeNode);
+    procedure PolicyListSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure BrowseClick(Sender: TObject);
+    procedure ReloadClick(Sender: TObject);
+    procedure StateChanged(Sender: TObject);
+    procedure ApplyClick(Sender: TObject);
+    procedure CloseClick(Sender: TObject);
+    procedure ClearElements;
+    procedure LoadPolicy(APolicy: TADMXPolicy);
+    procedure UpdateElementEnabled;
+    function CollectConfig: TADMXPolicyConfig;
+    function CurrentPol: TGPRegPol;
+    function PolicyState(APolicy: TADMXPolicy): TADMXPolicyState;
+    function SelectedClass: TADMXPolicyClass;
+    function SelectedCategory: RawUtf8;
+    procedure LoadTemplates;
+    procedure UpdateSummary;
+  public
+    constructor Create(AOwner: TComponent; ATemplates: TADMXTemplates;
+      AMachinePol, AUserPol: TGPRegPol;
+      const AInitialPath: RawUtf8 = ''); reintroduce;
+
+    property MachineModified: Boolean read fMachineModified;
+    property UserModified: Boolean read fUserModified;
+    property TemplatesPath: RawUtf8 read fTemplatesPath;
+  end;
+
+/// Default directory looked up for the ADMX/ADML files.
+function DefaultADMXPath: RawUtf8;
+
+implementation
+
+function DefaultADMXPath: RawUtf8;
+var
+  Value: RawUtf8;
+begin
+  Value := RawUtf8(GetEnvironmentVariable('OPENRSAT_ADMX'));
+  if (Value <> '') and DirectoryExists(string(Value)) then
+    Exit(Value);
+
+  {$IFDEF WINDOWS}
+  Value := RawUtf8(GetEnvironmentVariable('SystemRoot'));
+  if (Value = '') then
+    Value := 'C:\Windows';
+  result := Value + '\PolicyDefinitions';
+  {$ELSE}
+  Value := RawUtf8(GetUserDir) + 'PolicyDefinitions';
+  if DirectoryExists(string(Value)) then
+    Exit(Value);
+  result := '/usr/share/PolicyDefinitions';
+  {$ENDIF}
+end;
+
+constructor TFrmGPOPolicyEditor.Create(AOwner: TComponent;
+  ATemplates: TADMXTemplates; AMachinePol, AUserPol: TGPRegPol;
+  const AInitialPath: RawUtf8);
+begin
+  inherited CreateNew(AOwner, 0);
+
+  fTemplates := ATemplates;
+  fMachinePol := AMachinePol;
+  fUserPol := AUserPol;
+
+  Caption := 'Group Policy Management Editor';
+  Width := 1060;
+  Height := 720;
+  Position := poScreenCenter;
+  BorderStyle := bsSizeable;
+  KeyPreview := True;
+
+  BuildControls;
+
+  if (AInitialPath <> '') then
+    fTemplatesPath := AInitialPath
+  else
+    fTemplatesPath := DefaultADMXPath;
+  fPathEdit.Text := string(fTemplatesPath);
+  LoadTemplates;
+end;
+
+procedure TFrmGPOPolicyEditor.BuildControls;
+begin
+  fTopPanel := TPanel.Create(Self);
+  fTopPanel.Parent := Self;
+  fTopPanel.Align := alTop;
+  fTopPanel.Height := 38;
+  fTopPanel.BevelOuter := bvNone;
+
+  fReloadButton := TButton.Create(Self);
+  fReloadButton.Parent := fTopPanel;
+  fReloadButton.Align := alRight;
+  fReloadButton.Width := 80;
+  fReloadButton.Caption := 'Reload';
+  fReloadButton.OnClick := @ReloadClick;
+
+  fBrowseButton := TButton.Create(Self);
+  fBrowseButton.Parent := fTopPanel;
+  fBrowseButton.Align := alRight;
+  fBrowseButton.Width := 80;
+  fBrowseButton.Caption := 'Browse...';
+  fBrowseButton.OnClick := @BrowseClick;
+
+  fPathLabel := TLabel.Create(Self);
+  fPathLabel.Parent := fTopPanel;
+  fPathLabel.Align := alLeft;
+  fPathLabel.Width := 110;
+  fPathLabel.Layout := tlCenter;
+  fPathLabel.Caption := 'Templates folder:';
+
+  fPathEdit := TEdit.Create(Self);
+  fPathEdit.Parent := fTopPanel;
+  fPathEdit.Align := alClient;
+  fPathEdit.Text := '';
+
+  fBottomPanel := TPanel.Create(Self);
+  fBottomPanel.Parent := Self;
+  fBottomPanel.Align := alBottom;
+  fBottomPanel.Height := 46;
+  fBottomPanel.BevelOuter := bvNone;
+
+  fApplyButton := TButton.Create(Self);
+  fApplyButton.Parent := fBottomPanel;
+  fApplyButton.Align := alRight;
+  fApplyButton.Width := 100;
+  fApplyButton.Caption := 'Apply';
+  fApplyButton.OnClick := @ApplyClick;
+
+  fCloseButton := TButton.Create(Self);
+  fCloseButton.Parent := fBottomPanel;
+  fCloseButton.Align := alRight;
+  fCloseButton.Width := 100;
+  fCloseButton.Caption := 'Close';
+  fCloseButton.OnClick := @CloseClick;
+
+  fStatusLabel := TLabel.Create(Self);
+  fStatusLabel.Parent := fBottomPanel;
+  fStatusLabel.Align := alClient;
+  fStatusLabel.Layout := tlCenter;
+  fStatusLabel.Caption := '';
+
+  fTree := TTreeView.Create(Self);
+  fTree.Parent := Self;
+  fTree.Align := alLeft;
+  fTree.Width := 300;
+  fTree.ReadOnly := True;
+  fTree.HideSelection := False;
+  fTree.OnChange := @TreeChanged;
+
+  fPolicyList := TListView.Create(Self);
+  fPolicyList.Parent := Self;
+  fPolicyList.Align := alTop;
+  fPolicyList.Height := 210;
+  fPolicyList.ViewStyle := vsReport;
+  fPolicyList.RowSelect := True;
+  fPolicyList.ReadOnly := True;
+  fPolicyList.HideSelection := False;
+  fPolicyList.OnSelectItem := @PolicyListSelect;
+  with fPolicyList.Columns.Add do
+  begin
+    Caption := 'Setting';
+    Width := 430;
+  end;
+  with fPolicyList.Columns.Add do
+  begin
+    Caption := 'State';
+    Width := 120;
+  end;
+
+  fExplain := TMemo.Create(Self);
+  fExplain.Parent := Self;
+  fExplain.Align := alTop;
+  fExplain.Height := 100;
+  fExplain.ReadOnly := True;
+  fExplain.ScrollBars := ssVertical;
+
+  fStatusGroup := TRadioGroup.Create(Self);
+  fStatusGroup.Parent := Self;
+  fStatusGroup.Align := alTop;
+  fStatusGroup.Height := 58;
+  fStatusGroup.Caption := 'Policy state';
+  fStatusGroup.Columns := 3;
+  fStatusGroup.Items.Add('Not Configured');
+  fStatusGroup.Items.Add('Enabled');
+  fStatusGroup.Items.Add('Disabled');
+  fStatusGroup.ItemIndex := 0;
+  fStatusGroup.OnClick := @StateChanged;
+
+  fScrollBox := TScrollBox.Create(Self);
+  fScrollBox.Parent := Self;
+  fScrollBox.Align := alClient;
+  fScrollBox.BorderStyle := bsNone;
+
+  fElementPanel := TPanel.Create(Self);
+  fElementPanel.Parent := fScrollBox;
+  fElementPanel.Align := alTop;
+  fElementPanel.BevelOuter := bvNone;
+  fElementPanel.AutoSize := True;
+  fElementPanel.Height := 0;
+end;
+
+procedure TFrmGPOPolicyEditor.LoadTemplates;
+var
+  Error: RawUtf8;
+begin
+  if not Assigned(fTemplates) then
+    Exit;
+
+  fTemplatesPath := RawUtf8(fPathEdit.Text);
+  if (fTemplatesPath = '') then
+    Exit;
+
+  Screen.Cursor := crHourGlass;
+  try
+    if not fTemplates.LoadDirectory(fTemplatesPath, Error) then
+    begin
+      MessageDlg('Group Policy templates',
+        FormatUtf8('Unable to load the templates from "%": %',
+          [fTemplatesPath, Error]), mtError, [mbOK], 0);
+      BuildTree;
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+
+  BuildTree;
+  UpdateSummary;
+end;
+
+procedure TFrmGPOPolicyEditor.UpdateSummary;
+begin
+  fStatusLabel.Caption := FormatUtf8('% policies, % categories loaded',
+    [fTemplates.PolicyCount, fTemplates.CategoryCount]);
+end;
+
+procedure TFrmGPOPolicyEditor.AddCategories(ARoot: TTreeNode;
+  AClass: TADMXPolicyClass);
+var
+  Used: TStringList;
+  Nodes: TStringList;
+  i: Integer;
+  Policy: TADMXPolicy;
+  Category, ParentCategory: TADMXCategory;
+  CategoryName: RawUtf8;
+
+  function EnsureNode(const AName: RawUtf8): TTreeNode;
+  var
+    Index: Integer;
+    CategoryData: TADMXCategory;
+    ParentNode: TTreeNode;
+  begin
+    Index := Nodes.IndexOf(string(AName));
+    if (Index >= 0) then
+      Exit(TTreeNode(Nodes.Objects[Index]));
+
+    CategoryData := fTemplates.FindCategory(AName);
+    ParentNode := ARoot;
+    if Assigned(CategoryData) and (CategoryData.ParentName <> '') and
+       (Used.IndexOf(string(CategoryData.ParentName)) >= 0) then
+      ParentNode := EnsureNode(CategoryData.ParentName);
+
+    if Assigned(CategoryData) then
+      result := fTree.Items.AddChild(ParentNode, string(ADMXCategoryText(CategoryData)))
+    else
+      result := fTree.Items.AddChild(ParentNode, string(AName));
+    result.Data := CategoryData;
+    Nodes.AddObject(string(AName), result);
+  end;
+
+begin
+  Used := TStringList.Create;
+  Nodes := TStringList.Create;
+  try
+    // Collect the categories used by the policies of this side, and all
+    // their ancestors.
+    for i := 0 to fTemplates.PolicyCount - 1 do
+    begin
+      Policy := fTemplates.GetPolicy(i);
+      if (Policy.PolicyClass <> AClass) then
+        Continue;
+      CategoryName := Policy.ParentCategory;
+      while (CategoryName <> '') and (Used.IndexOf(string(CategoryName)) < 0) do
+      begin
+        Used.Add(string(CategoryName));
+        Category := fTemplates.FindCategory(CategoryName);
+        if Assigned(Category) then
+          CategoryName := Category.ParentName
+        else
+          CategoryName := '';
+      end;
+    end;
+
+    // Add the categories in a stable order, parents before children.
+    for i := 0 to fTemplates.CategoryCount - 1 do
+    begin
+      Category := fTemplates.GetCategory(i);
+      if (Used.IndexOf(string(Category.Name)) >= 0) then
+        EnsureNode(Category.Name);
+    end;
+
+    // Categories referenced by a policy but absent from the ADMX files.
+    for i := 0 to Used.Count - 1 do
+      EnsureNode(RawUtf8(Used[i]));
+
+    // Policies without a parent category are shown at the root.
+    if Assigned(ARoot) and (ARoot.Count > 0) then
+      ARoot.Expand(False);
+  finally
+    FreeAndNil(Nodes);
+    FreeAndNil(Used);
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.BuildTree;
+var
+  MachineRoot, UserRoot: TTreeNode;
+begin
+  fLoading := True;
+  try
+    fTree.Items.BeginUpdate;
+    try
+      fTree.Items.Clear;
+      MachineRoot := fTree.Items.Add(nil, 'Computer Configuration');
+      MachineRoot.Data := Pointer(1);
+      AddCategories(MachineRoot, apcMachine);
+
+      UserRoot := fTree.Items.Add(nil, 'User Configuration');
+      UserRoot.Data := Pointer(2);
+      AddCategories(UserRoot, apcUser);
+
+      fTree.AlphaSort;
+      MachineRoot.Expand(False);
+      UserRoot.Expand(False);
+      fTree.Selected := MachineRoot;
+    finally
+      fTree.Items.EndUpdate;
+    end;
+  finally
+    fLoading := False;
+  end;
+
+  FillPolicyList;
+end;
+
+function TFrmGPOPolicyEditor.SelectedClass: TADMXPolicyClass;
+var
+  Node: TTreeNode;
+begin
+  result := apcMachine;
+  Node := fTree.Selected;
+  while Assigned(Node) and Assigned(Node.Parent) do
+    Node := Node.Parent;
+  if Assigned(Node) and (Node.Data = Pointer(2)) then
+    result := apcUser;
+end;
+
+function TFrmGPOPolicyEditor.SelectedCategory: RawUtf8;
+var
+  Category: TADMXCategory;
+begin
+  result := '';
+  if Assigned(fTree.Selected) and Assigned(fTree.Selected.Parent) then
+  begin
+    Category := TADMXCategory(fTree.Selected.Data);
+    if Assigned(Category) then
+      result := Category.Name;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.FillPolicyList;
+var
+  i: Integer;
+  Policy: TADMXPolicy;
+  Item: TListItem;
+  Side: TADMXPolicyClass;
+  CategoryName: RawUtf8;
+  State: TADMXPolicyState;
+
+  function PolicyStateText(APolicy: TADMXPolicy): RawUtf8;
+  begin
+    State := PolicyState(APolicy);
+    result := ADMXPolicyStateText(State);
+  end;
+
+begin
+  fLoading := True;
+  try
+    fPolicyList.Items.BeginUpdate;
+    try
+      fPolicyList.Items.Clear;
+      Side := SelectedClass;
+      CategoryName := SelectedCategory;
+      for i := 0 to fTemplates.PolicyCount - 1 do
+      begin
+        Policy := fTemplates.GetPolicy(i);
+        if (Policy.PolicyClass <> Side) then
+          Continue;
+        if (CategoryName <> '') and
+           not SameText(Policy.ParentCategory, CategoryName) then
+          Continue;
+        Item := fPolicyList.Items.Add;
+        Item.Caption := string(ADMXPolicyText(Policy));
+        Item.SubItems.Add(string(PolicyStateText(Policy)));
+        Item.Data := Policy;
+      end;
+    finally
+      fPolicyList.Items.EndUpdate;
+    end;
+  finally
+    fLoading := False;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.TreeChanged(Sender: TObject; Node: TTreeNode);
+begin
+  if fLoading then
+    Exit;
+  FillPolicyList;
+end;
+
+function TFrmGPOPolicyEditor.CurrentPol: TGPRegPol;
+begin
+  if Assigned(fCurrentPolicy) and (fCurrentPolicy.PolicyClass = apcUser) then
+    result := fUserPol
+  else
+    result := fMachinePol;
+end;
+
+function TFrmGPOPolicyEditor.PolicyState(
+  APolicy: TADMXPolicy): TADMXPolicyState;
+var
+  Config: TADMXPolicyConfig;
+  Pol: TGPRegPol;
+begin
+  result := apsNotConfigured;
+  if not Assigned(APolicy) then
+    Exit;
+  if APolicy.PolicyClass = apcUser then
+    Pol := fUserPol
+  else
+    Pol := fMachinePol;
+  if not Assigned(Pol) then
+    Exit;
+
+  Config := TADMXPolicyConfig.Create;
+  try
+    if fTemplates.LoadPolicyConfig(Pol, APolicy, Config) then
+      result := Config.State;
+  finally
+    FreeAndNil(Config);
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.ClearElements;
+var
+  i: Integer;
+begin
+  for i := 0 to High(fElementControls) do
+    fElementControls[i].Free;
+  fElementControls := nil;
+  fElementIDs := nil;
+
+  // Remove the labels as well (they are not tracked in fElementControls).
+  while (fElementPanel.ControlCount > 0) do
+    fElementPanel.Controls[0].Free;
+
+  fElementPanel.Height := 0;
+end;
+
+function EnumItemValue(AElement: TADMXElement; AIndex: Integer): RawUtf8;
+begin
+  result := '';
+  if (AIndex >= 0) and (AIndex <= High(AElement.EnumItems)) then
+    result := AElement.EnumItems[AIndex].Value.Value;
+end;
+
+function EnumItemText(AElement: TADMXElement; AIndex: Integer): RawUtf8;
+begin
+  result := '';
+  if (AIndex >= 0) and (AIndex <= High(AElement.EnumItems)) then
+  begin
+    result := Trim(AElement.EnumItems[AIndex].DisplayName);
+    if (result = '') then
+      result := AElement.EnumItems[AIndex].Value.Value;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.LoadPolicy(APolicy: TADMXPolicy);
+var
+  i, j, Y, ItemIndex: Integer;
+  Element: TADMXElement;
+  LabelControl: TLabel;
+  CheckBox: TCheckBox;
+  SpinEdit: TSpinEdit;
+  Edit: TEdit;
+  ComboBox: TComboBox;
+  Memo: TMemo;
+  Control: TControl;
+  Value: RawUtf8;
+  Lines: TStringList;
+begin
+  fCurrentPolicy := APolicy;
+  FreeAndNil(fCurrentConfig);
+  ClearElements;
+  fExplain.Lines.Clear;
+
+  if not Assigned(APolicy) then
+  begin
+    fStatusGroup.ItemIndex := 0;
+    fStatusGroup.Enabled := False;
+    Exit;
+  end;
+
+  fCurrentConfig := TADMXPolicyConfig.Create;
+  if not fTemplates.LoadPolicyConfig(CurrentPol, APolicy, fCurrentConfig) then
+    fCurrentConfig.State := apsNotConfigured;
+
+  fStatusGroup.Enabled := True;
+  fStatusGroup.ItemIndex := Ord(fCurrentConfig.State);
+  fExplain.Lines.Text := string(APolicy.Explain);
+
+  Y := 8;
+  for i := 0 to High(APolicy.Elements) do
+  begin
+    Element := APolicy.Elements[i];
+
+    LabelControl := TLabel.Create(Self);
+    LabelControl.Parent := fElementPanel;
+    LabelControl.Left := 8;
+    LabelControl.Top := Y;
+    LabelControl.Width := fElementPanel.ClientWidth - 16;
+    LabelControl.Anchors := [akLeft, akTop, akRight];
+    LabelControl.Caption := string(Element.LabelText);
+    Inc(Y, 20);
+
+    Control := nil;
+    case Element.Kind of
+      aekBoolean:
+        begin
+          CheckBox := TCheckBox.Create(Self);
+          CheckBox.Parent := fElementPanel;
+          CheckBox.Left := 8;
+          CheckBox.Top := Y;
+          CheckBox.Width := fElementPanel.ClientWidth - 16;
+          CheckBox.Anchors := [akLeft, akTop, akRight];
+          CheckBox.Caption := 'Enabled';
+          CheckBox.Checked := SameText(
+            fCurrentConfig.GetValue(Element.ID, Element.DefaultValue), '1') or
+            SameText(fCurrentConfig.GetValue(Element.ID, Element.DefaultValue), 'true');
+          Control := CheckBox;
+          Inc(Y, 28);
+        end;
+      aekDecimal:
+        begin
+          SpinEdit := TSpinEdit.Create(Self);
+          SpinEdit.Parent := fElementPanel;
+          SpinEdit.Left := 8;
+          SpinEdit.Top := Y;
+          SpinEdit.Width := 140;
+          if Element.HasMin then
+            SpinEdit.MinValue := Element.MinValue
+          else
+            SpinEdit.MinValue := 0;
+          if Element.HasMax then
+            SpinEdit.MaxValue := Element.MaxValue
+          else
+            SpinEdit.MaxValue := High(Integer);
+          SpinEdit.Value := StrToIntDef(
+            string(fCurrentConfig.GetValue(Element.ID, Element.DefaultValue)), 0);
+          Control := SpinEdit;
+          Inc(Y, 30);
+        end;
+      aekText:
+        begin
+          Edit := TEdit.Create(Self);
+          Edit.Parent := fElementPanel;
+          Edit.Left := 8;
+          Edit.Top := Y;
+          Edit.Width := fElementPanel.ClientWidth - 16;
+          Edit.Anchors := [akLeft, akTop, akRight];
+          Edit.Text := string(fCurrentConfig.GetValue(Element.ID,
+            Element.DefaultValue));
+          Control := Edit;
+          Inc(Y, 30);
+        end;
+      aekEnum:
+        begin
+          ComboBox := TComboBox.Create(Self);
+          ComboBox.Parent := fElementPanel;
+          ComboBox.Left := 8;
+          ComboBox.Top := Y;
+          ComboBox.Width := fElementPanel.ClientWidth - 16;
+          ComboBox.Anchors := [akLeft, akTop, akRight];
+          ComboBox.Style := csDropDownList;
+          for j := 0 to High(Element.EnumItems) do
+            ComboBox.Items.Add(string(EnumItemText(Element, j)));
+          Value := fCurrentConfig.GetValue(Element.ID, '');
+          ItemIndex := 0;
+          for j := 0 to High(Element.EnumItems) do
+            if SameText(Element.EnumItems[j].Value.Value, Value) then
+            begin
+              ItemIndex := j;
+              Break;
+            end;
+          ComboBox.ItemIndex := ItemIndex;
+          Control := ComboBox;
+          Inc(Y, 30);
+        end;
+      aekList, aekMultiText:
+        begin
+          Memo := TMemo.Create(Self);
+          Memo.Parent := fElementPanel;
+          Memo.Left := 8;
+          Memo.Top := Y;
+          Memo.Width := fElementPanel.ClientWidth - 16;
+          Memo.Height := 70;
+          Memo.Anchors := [akLeft, akTop, akRight];
+          Memo.ScrollBars := ssBoth;
+          Value := fCurrentConfig.GetValue(Element.ID, '');
+          if (Value <> '') then
+          begin
+            Lines := TStringList.Create;
+            try
+              Lines.Text := StringReplace(string(Value), #10, LineEnding,
+                [rfReplaceAll]);
+              Memo.Lines.Assign(Lines);
+            finally
+              FreeAndNil(Lines);
+            end;
+          end;
+          Control := Memo;
+          Inc(Y, 78);
+        end;
+    end;
+
+    if Assigned(Control) then
+    begin
+      SetLength(fElementIDs, Length(fElementIDs) + 1);
+      fElementIDs[High(fElementIDs)] := Element.ID;
+      SetLength(fElementControls, Length(fElementControls) + 1);
+      fElementControls[High(fElementControls)] := Control;
+    end;
+  end;
+
+  fElementPanel.Height := Y + 8;
+  UpdateElementEnabled;
+end;
+
+procedure TFrmGPOPolicyEditor.UpdateElementEnabled;
+var
+  i: Integer;
+  AEnabled: Boolean;
+begin
+  AEnabled := (fStatusGroup.ItemIndex = Ord(apsEnabled));
+  for i := 0 to High(fElementControls) do
+    fElementControls[i].Enabled := AEnabled;
+  fScrollBox.Enabled := Assigned(fCurrentPolicy);
+end;
+
+procedure TFrmGPOPolicyEditor.StateChanged(Sender: TObject);
+begin
+  UpdateElementEnabled;
+end;
+
+procedure TFrmGPOPolicyEditor.PolicyListSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+begin
+  if fLoading then
+    Exit;
+  if Assigned(fPolicyList.Selected) then
+    LoadPolicy(TADMXPolicy(fPolicyList.Selected.Data))
+  else
+    LoadPolicy(nil);
+end;
+
+function TFrmGPOPolicyEditor.CollectConfig: TADMXPolicyConfig;
+var
+  i: Integer;
+  Element: TADMXElement;
+  Lines: TStringList;
+  Value: RawUtf8;
+  j: Integer;
+begin
+  result := TADMXPolicyConfig.Create;
+  result.State := TADMXPolicyState(fStatusGroup.ItemIndex);
+  if not Assigned(fCurrentPolicy) then
+    Exit;
+
+  for i := 0 to High(fCurrentPolicy.Elements) do
+  begin
+    Element := fCurrentPolicy.Elements[i];
+    if (i > High(fElementControls)) then
+      Break;
+
+    case Element.Kind of
+      aekBoolean:
+        if TCheckBox(fElementControls[i]).Checked then
+          result.SetValue(Element.ID, '1')
+        else
+          result.SetValue(Element.ID, '0');
+      aekDecimal:
+        result.SetValue(Element.ID,
+          RawUtf8(IntToStr(TSpinEdit(fElementControls[i]).Value)));
+      aekText:
+        result.SetValue(Element.ID, RawUtf8(TEdit(fElementControls[i]).Text));
+      aekEnum:
+        result.SetValue(Element.ID,
+          EnumItemValue(Element, TComboBox(fElementControls[i]).ItemIndex));
+      aekList, aekMultiText:
+        begin
+          Lines := TStringList.Create;
+          try
+            Lines.Assign(TMemo(fElementControls[i]).Lines);
+            Value := '';
+            for j := 0 to Lines.Count - 1 do
+            begin
+              if (j > 0) then
+                Value := Value + #10;
+              Value := Value + RawUtf8(Lines[j]);
+            end;
+            result.SetValue(Element.ID, Value);
+          finally
+            FreeAndNil(Lines);
+          end;
+        end;
+    end;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.ApplyClick(Sender: TObject);
+var
+  Config: TADMXPolicyConfig;
+  Pol: TGPRegPol;
+begin
+  if not Assigned(fCurrentPolicy) then
+  begin
+    MessageDlg('Group Policy', 'Select a policy first.', mtInformation,
+      [mbOK], 0);
+    Exit;
+  end;
+
+  Pol := CurrentPol;
+  if not Assigned(Pol) then
+  begin
+    MessageDlg('Group Policy', 'The Registry.pol of this side is not loaded.',
+      mtError, [mbOK], 0);
+    Exit;
+  end;
+
+  Config := CollectConfig;
+  try
+    if not fTemplates.ApplyPolicy(Pol, fCurrentPolicy, Config.State, Config) then
+    begin
+      MessageDlg('Group Policy', 'Unable to apply the policy.', mtError,
+        [mbOK], 0);
+      Exit;
+    end;
+  finally
+    FreeAndNil(Config);
+  end;
+
+  if fCurrentPolicy.PolicyClass = apcUser then
+    fUserModified := True
+  else
+    fMachineModified := True;
+
+  if Assigned(fPolicyList.Selected) then
+    fPolicyList.Selected.SubItems[0] :=
+      string(ADMXPolicyStateText(PolicyState(fCurrentPolicy)));
+
+  fStatusLabel.Caption := FormatUtf8('Policy "%" applied. Save the GPO to write it to the SYSVOL.',
+    [ADMXPolicyText(fCurrentPolicy)]);
+end;
+
+procedure TFrmGPOPolicyEditor.BrowseClick(Sender: TObject);
+var
+  InitialDirectory, SelectedDirectory: string;
+begin
+  InitialDirectory := fPathEdit.Text;
+  if SelectDirectory('Select the PolicyDefinitions folder',
+    InitialDirectory, SelectedDirectory) then
+  begin
+    fPathEdit.Text := SelectedDirectory;
+    LoadTemplates;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.ReloadClick(Sender: TObject);
+begin
+  LoadTemplates;
+end;
+
+procedure TFrmGPOPolicyEditor.CloseClick(Sender: TObject);
+begin
+  Close;
+end;
+
+end.

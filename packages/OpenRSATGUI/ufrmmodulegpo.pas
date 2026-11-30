@@ -24,9 +24,13 @@ uses
   ucommon,
   ufrmmodule,
   ufrmoption,
+  uadmxtemplates,
+  ugplink,
   ugpocore,
   ugpregpol,
   ugptcore,
+  ufrmgpocontainerselector,
+  ufrmgpopolicyeditor,
   umodule,
   umodulegpo,
   uopenrsatuicontextinterface,
@@ -43,6 +47,8 @@ type
     Action_Create: TAction;
     Action_Delete: TAction;
     Action_Duplicate: TAction;
+    Action_Link: TAction;
+    Action_PolicyEditor: TAction;
     Action_Refresh: TAction;
     Action_Rename: TAction;
     ActionList1: TActionList;
@@ -111,6 +117,8 @@ type
     ToolButton_Create: TToolButton;
     ToolButton_Delete: TToolButton;
     ToolButton_Duplicate: TToolButton;
+    ToolButton_Link: TToolButton;
+    ToolButton_PolicyEditor: TToolButton;
     ToolButton_Refresh: TToolButton;
     ToolButton_Rename: TToolButton;
     ToolButton_Separator1: TToolButton;
@@ -121,6 +129,10 @@ type
     procedure Action_DeleteUpdate(Sender: TObject);
     procedure Action_DuplicateExecute(Sender: TObject);
     procedure Action_DuplicateUpdate(Sender: TObject);
+    procedure Action_LinkExecute(Sender: TObject);
+    procedure Action_LinkUpdate(Sender: TObject);
+    procedure Action_PolicyEditorExecute(Sender: TObject);
+    procedure Action_PolicyEditorUpdate(Sender: TObject);
     procedure Action_RefreshExecute(Sender: TObject);
     procedure Action_RefreshUpdate(Sender: TObject);
     procedure Action_RenameExecute(Sender: TObject);
@@ -166,6 +178,7 @@ type
 
     function GetFocusedGPO: TGPO;
     function GetRegistrySourceIndex: Integer;
+    procedure EnsureRegistryPols(AGPO: TGPO);
     function GetCurrentRegPol: TGPRegPol;
     function GetCurrentRegPolDirty: Boolean;
     procedure SetCurrentRegPolDirty(AValue: Boolean);
@@ -349,8 +362,9 @@ end;
 
 procedure TFrmModuleGPO.Action_CreateExecute(Sender: TObject);
 var
-  DisplayName: RawUtf8;
+  DisplayName, GPCDN: RawUtf8;
   BackupOnError: TNotifyEvent;
+  GPO: TGPO;
 begin
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, '% - Execute', [Action_Create.Caption]);
@@ -359,17 +373,46 @@ begin
   if (DisplayName = '') then
     Exit;
 
+  GPCDN := '';
   BackupOnError := LdapClient.OnError;
   LdapClient.OnError := nil;
   try
     try
-      fLogic.Add(LdapClient.DefaultDN, DisplayName);
+      GPCDN := fLogic.Add(LdapClient.DefaultDN, DisplayName);
     except
       on E: EGPOException do
       begin
         MessageDlg(rsGPONewTitle, E.Message, mtError, [mbOK], 0);
         Exit;
       end;
+    end;
+
+    if (GPCDN = '') then
+    begin
+      MessageDlg(rsGPONewTitle, rsGPOCreateFailed, mtError, [mbOK], 0);
+      Exit;
+    end;
+
+    // A GPC without its GPT (Machine/User directories and GPT.INI on the
+    // SYSVOL) is not editable and will not be applied by the clients.
+    GPO := fLogic.FindByName(LdapClient.DefaultDN, DisplayName);
+    if not Assigned(GPO) then
+    begin
+      MessageDlg(rsGPONewTitle, rsGPOCreateFailed, mtError, [mbOK], 0);
+      fLogic.Delete(GPCDN);
+      Exit;
+    end;
+    try
+      if not fGPT.CreateGPO(GPO, DisplayName) then
+      begin
+        MessageDlg(rsGPONewTitle,
+          FormatUtf8('%: %', [rsGPOCreateGptFailed, fGPT.LastError]),
+          mtError, [mbOK], 0);
+        fLogic.Delete(GPCDN);
+        Exit;
+      end;
+    finally
+      GPO.Free;
     end;
   finally
     LdapClient.OnError := BackupOnError;
@@ -460,6 +503,165 @@ procedure TFrmModuleGPO.Action_DuplicateUpdate(Sender: TObject);
 begin
   Action_Duplicate.Enabled := Assigned(LdapClient) and LdapClient.Connected and
     Assigned(GetFocusedGPO);
+end;
+
+procedure TFrmModuleGPO.EnsureRegistryPols(AGPO: TGPO);
+var
+  GptIni: TGptIni;
+begin
+  // Repairs GPOs created by older versions of the GPO module, which created
+  // the GPC but not the SYSVOL GPT (Machine/User/GPT.INI).
+  if not fGPT.ReadGptIni(AGPO, GptIni) then
+    fGPT.CreateGPO(AGPO, AGPO.DisplayName);
+
+  if not Assigned(fRegPolMachine) then
+  begin
+    if not fGPT.ReadRegistryPol(AGPO, False, fRegPolMachine) then
+    begin
+      fRegPolMachine := TGPRegPol.Create;
+      fRegPolMachine.Machine := True;
+    end;
+  end;
+
+  if not Assigned(fRegPolUser) then
+  begin
+    if not fGPT.ReadRegistryPol(AGPO, True, fRegPolUser) then
+      fRegPolUser := TGPRegPol.Create;
+  end;
+end;
+
+procedure TFrmModuleGPO.Action_LinkExecute(Sender: TObject);
+var
+  GPO: TGPO;
+  Selector: TFrmGPOContainerSelector;
+  ContainerDN: RawUtf8;
+  Obj: TLdapResult;
+  Attr: TLdapAttribute;
+  Links: TGPLinkList;
+  BackupOnError: TNotifyEvent;
+begin
+  GPO := GetFocusedGPO;
+  if not Assigned(GPO) then
+    Exit;
+
+  Selector := TFrmGPOContainerSelector.Create(Self, LdapClient);
+  try
+    if Selector.ShowModal <> mrOk then
+      Exit;
+    ContainerDN := Selector.SelectedDN;
+  finally
+    Selector.Free;
+  end;
+
+  if (ContainerDN = '') then
+    Exit;
+
+  Links := TGPLinkList.Create;
+  try
+    Obj := LdapClient.SearchObject(ContainerDN, '', ['gPLink']);
+    if Assigned(Obj) then
+    begin
+      Attr := Obj.Find('gPLink');
+      if Assigned(Attr) then
+        Links.GPLink := Attr.GetReadable();
+    end;
+
+    Links.Add([GPO.DistinguishedName]);
+
+    BackupOnError := LdapClient.OnError;
+    LdapClient.OnError := nil;
+    try
+      if not LdapClient.Modify(ContainerDN, lmoReplace, 'gPLink',
+        Links.GPLink) then
+      begin
+        MessageDlg(rsGPOActionLink, rsGPOCreateLinkFailed, mtError,
+          [mbOK], 0);
+        Exit;
+      end;
+    finally
+      LdapClient.OnError := BackupOnError;
+    end;
+  finally
+    Links.Free;
+  end;
+
+  MessageDlg(rsGPOActionLink,
+    FormatUtf8('The GPO "%" was linked to "%".',
+      [GPO.DisplayName, ContainerDN]), mtInformation, [mbOK], 0);
+end;
+
+procedure TFrmModuleGPO.Action_LinkUpdate(Sender: TObject);
+begin
+  Action_Link.Enabled := Assigned(LdapClient) and LdapClient.Connected and
+    Assigned(GetFocusedGPO);
+end;
+
+procedure TFrmModuleGPO.Action_PolicyEditorExecute(Sender: TObject);
+var
+  GPO: TGPO;
+  Templates: TADMXTemplates;
+  Editor: TFrmGPOPolicyEditor;
+  Directory, FetchDirectory, FetchedPath: RawUtf8;
+begin
+  GPO := GetFocusedGPO;
+  if not Assigned(GPO) then
+    Exit;
+
+  EnsureRegistryPols(GPO);
+
+  Directory := fModule.GPOOption.ADMXPath;
+  if (Directory = '') or not DirectoryExists(string(Directory)) then
+  begin
+    // No local templates: copy the ADMX Central Store from the SYSVOL.
+    FetchDirectory := IncludeTrailingPathDelimiter(GetTempDir) +
+      'openrsat-policydefinitions';
+    if fGPT.FetchPolicyDefinitions(FetchDirectory, FetchedPath) then
+      Directory := FetchedPath;
+  end;
+  if (Directory = '') then
+    Directory := DefaultADMXPath;
+
+  Templates := TADMXTemplates.Create;
+  try
+    Editor := TFrmGPOPolicyEditor.Create(Self, Templates,
+      fRegPolMachine, fRegPolUser, Directory);
+    try
+      Editor.ShowModal;
+
+      // Never persist the temporary Central Store copy as the user setting.
+      if (Editor.TemplatesPath <> '') and
+         (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
+         (Pos(IncludeTrailingPathDelimiter(GetTempDir),
+           Editor.TemplatesPath) <> 1) then
+      begin
+        fModule.GPOOption.ADMXPath := Editor.TemplatesPath;
+        fModule.GPOOption.Save;
+      end;
+
+      if Editor.MachineModified then
+        fRegPolMachineDirty := True;
+      if Editor.UserModified then
+        fRegPolUserDirty := True;
+
+      if fRegPolMachineDirty or fRegPolUserDirty then
+      begin
+        // The GPT.INI version must follow the Registry.pol version, otherwise
+        // the clients keep using their cached copy.
+        CheckBox_UpdateGptIni.Checked := True;
+        SaveChanges;
+      end;
+    finally
+      Editor.Free;
+    end;
+  finally
+    Templates.Free;
+  end;
+end;
+
+procedure TFrmModuleGPO.Action_PolicyEditorUpdate(Sender: TObject);
+begin
+  Action_PolicyEditor.Enabled := Assigned(LdapClient) and LdapClient.Connected
+    and Assigned(GetFocusedGPO);
 end;
 
 procedure TFrmModuleGPO.Action_RenameExecute(Sender: TObject);
@@ -1676,6 +1878,8 @@ begin
   Action_Create.Caption := rsGPOActionCreate;
   Action_Rename.Caption := rsRename;
   Action_Duplicate.Caption := rsGPOActionDuplicate;
+  Action_Link.Caption := rsGPOActionLink;
+  Action_PolicyEditor.Caption := 'Policy editor';
   Action_Delete.Caption := rsDelete;
 
   Label_GPOList.Caption := rsGPOList;

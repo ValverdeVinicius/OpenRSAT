@@ -166,6 +166,10 @@
         <UnitName Value="udnsservice"/>
       </Item>
       <Item>
+        <Filename Value="uadmxtemplates.pas"/>
+        <UnitName Value="uadmxtemplates"/>
+      </Item>
+      <Item>
         <Filename Value="ugpocore.pas"/>
         <UnitName Value="ugpocore"/>
       </Item>

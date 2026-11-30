@@ -457,6 +457,14 @@
         <Filename Value="ufrmmodulegpo.pas"/>
         <UnitName Value="ufrmmodulegpo"/>
       </Item111>
+      <Item112>
+        <Filename Value="ufrmgpopolicyeditor.pas"/>
+        <UnitName Value="ufrmgpopolicyeditor"/>
+      </Item112>
+      <Item113>
+        <Filename Value="ufrmgpocontainerselector.pas"/>
+        <UnitName Value="ufrmgpocontainerselector"/>
+      </Item113>
     </Files>
     <CompatibilityMode Value="True"/>
     <i18n>

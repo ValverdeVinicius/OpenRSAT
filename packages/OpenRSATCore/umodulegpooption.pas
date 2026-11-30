@@ -21,6 +21,7 @@ type
   private
     fLog: TSynLogClass;
     fChanged: Boolean;
+    fADMXPath: RawUtf8;
 
     fObservers: Array of TProcRsatOptionOfObject;
 
@@ -28,6 +29,9 @@ type
   public
     constructor Create;
     destructor Destroy; override;
+
+    /// Directory containing the ADMX/ADML template files.
+    property ADMXPath: RawUtf8 read fADMXPath write fADMXPath;
 
   /// TOption
   public
@@ -62,6 +66,7 @@ begin
 
   fObservers := [];
   fChanged := False;
+  fADMXPath := '';
 end;
 
 destructor TModuleGPOOption.Destroy;
@@ -74,6 +79,7 @@ begin
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, 'Load', Self);
 
+  fADMXPath := RawUtf8(IniFile.ReadString('GroupPolicy', 'ADMXPath', ''));
   fChanged := False;
   Notify;
 end;
@@ -83,6 +89,7 @@ begin
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, 'Save', Self);
 
+  IniFile.WriteString('GroupPolicy', 'ADMXPath', string(fADMXPath));
   fChanged := False;
   Notify;
 end;

@@ -432,6 +432,10 @@ msgstr ""
 msgid "Duplicating a GPO is not implemented yet."
 msgstr ""
 
+#: ucommon.rsgpoactionlink
+msgid "Link GPO"
+msgstr ""
+
 #: ucommon.rsgpoactionrefresh
 msgid "Refresh"
 msgstr ""

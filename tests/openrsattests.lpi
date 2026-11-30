@@ -191,10 +191,6 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="unit\unittest.uscheduling.pas"/>
-        <IsPartOfProject Value="True"/>
-      </Unit>
-      <Unit>
         <Filename Value="unit\unittest.udns.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
@@ -204,6 +200,10 @@
       </Unit>
       <Unit>
         <Filename Value="unit\unittest.ugpocore.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="unit\unittest.uadmxtemplates.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
