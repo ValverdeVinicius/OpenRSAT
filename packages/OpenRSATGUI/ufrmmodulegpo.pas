@@ -213,9 +213,10 @@ type
 
     function SelectGPOInGrid(const ADistinguishedName: RawUtf8): Boolean;
   public
-    constructor Create(Context: IOpenRSATUIContext); reintroduce; overload;
-    constructor Create(Context: IOpenRSATUIContext;
-      AOwner: TComponent); reintroduce; overload;
+    constructor Create(Context: IOpenRSATUIContext); reintroduce;
+    /// Constructor used when the frame is embedded in another frame (ADUC).
+    /// The owner must be the embedding frame, not the main form.
+    constructor CreateOwned(Context: IOpenRSATUIContext; AOwner: TComponent);
     destructor Destroy; override;
 
     procedure SelectGPO(const ADistinguishedName: RawUtf8);
@@ -1880,10 +1881,10 @@ end;
 
 constructor TFrmModuleGPO.Create(Context: IOpenRSATUIContext);
 begin
-  Create(Context, Context.ComponentOwner);
+  CreateOwned(Context, Context.ComponentOwner);
 end;
 
-constructor TFrmModuleGPO.Create(Context: IOpenRSATUIContext;
+constructor TFrmModuleGPO.CreateOwned(Context: IOpenRSATUIContext;
   AOwner: TComponent);
 begin
   inherited Create(AOwner);
