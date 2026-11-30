@@ -11,7 +11,31 @@ permissions:
   contents: write
 
 jobs:
+  validate:
+    name: Validate release version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Fail fast (seconds instead of minutes) when the tag does not match
+      # sources/version.inc, so a mislabeled release is never published.
+      - name: Verify tag matches sources/version.inc
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          DECLARED_VERSION="$(sed -n "s/.*VERSION[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" sources/version.inc | head -n1)"
+          echo "Tag version:  ${TAG_VERSION}"
+          echo "version.inc:  ${DECLARED_VERSION}"
+          if [ "${TAG_VERSION}" != "${DECLARED_VERSION}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match sources/version.inc (${DECLARED_VERSION}). Bump version.inc before tagging."
+            exit 1
+          fi
+
   build:
+    needs: validate
     strategy:
       matrix:
         target:
@@ -263,6 +287,13 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      # Checkout is needed for README, LICENSE, icon, .desktop and locales
+      # that are bundled inside the portable Linux tarball.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -270,18 +301,51 @@ jobs:
 
       - name: Prepare release assets
         run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p release
-          for target in linux-x64 linux-arm64; do
-            if [ -f "dist/OpenRSAT-$target/$target/OpenRSAT" ]; then
-              cp "dist/OpenRSAT-$target/$target/OpenRSAT" "release/OpenRSAT-$target"
-            fi
-          done
+
+          # Linux binary (required: this is the main deliverable)
+          if [ -f "dist/OpenRSAT-linux-x64/linux-x64/OpenRSAT" ]; then
+            cp "dist/OpenRSAT-linux-x64/linux-x64/OpenRSAT" release/OpenRSAT-linux-x64
+          else
+            echo "::error::Linux binary not found in build artifacts"
+            exit 1
+          fi
+
+          # Windows binaries (optional; their failures must not block Linux)
           for target in win64 win32; do
             if [ -f "dist/OpenRSAT-$target/$target/OpenRSAT.exe" ]; then
               cp "dist/OpenRSAT-$target/$target/OpenRSAT.exe" "release/OpenRSAT-$target.exe"
             fi
           done
+
+          # Packages (deb/rpm/dmg)
           find dist -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \) -exec cp {} release/ \;
+
+          # Portable Linux tarball, same layout as v0.4.533
+          STAGE="OpenRSAT-${VERSION}-linux-x64"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/languages"
+          cp release/OpenRSAT-linux-x64 "$STAGE/OpenRSAT"
+          cp README.md LICENSE "$STAGE/"
+          cp assets/icons/OpenRSAT_512.png "$STAGE/OpenRSAT.png"
+          cp packaging/linux/OpenRSAT.desktop "$STAGE/"
+          cp languages/OpenRSAT.en.po languages/OpenRSAT.fr.po \
+             languages/OpenRSAT.pl.po languages/OpenRSAT.el.po "$STAGE/languages/"
+          tar -czf "release/${STAGE}.tar.gz" "$STAGE"
+          rm -rf "$STAGE"
+
+          # Icon at the release root, kept for compatibility with older releases
+          cp assets/icons/OpenRSAT_512.png release/OpenRSAT.png
+
+          # Checksums for every published file
+          (
+            cd release
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS' -printf '%f\n' \
+              | sort | xargs sha256sum > SHA256SUMS
+          )
+
           ls -la release
 
       - name: Create or update release
@@ -290,5 +354,9 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: OpenRSAT ${{ github.ref_name }}
           generate_release_notes: true
-          draft: true
+          # Publish immediately: the Linux binaries must be available in
+          # /releases as soon as the tag is pushed (no manual draft step).
+          draft: false
+          make_latest: true
+          fail_on_unmatched_files: true
           files: release/*
