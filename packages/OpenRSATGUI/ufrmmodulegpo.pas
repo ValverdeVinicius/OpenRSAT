@@ -1942,6 +1942,13 @@ begin
   Label_RegValueType.Caption := rsGPOConfigurationRegValueType;
   Label_RegValueData.Caption := rsGPOConfigurationRegValueData;
   ComboBox_RegValueType.ItemIndex := 0;
+
+  // The client panels are created after the splitters in the LFM and would
+  // otherwise cover them, making the splitter impossible to grab.
+  Splitter1.BringToFront;
+  Splitter1.MinSize := 150;
+  Splitter_Configuration.BringToFront;
+  Splitter_Configuration.MinSize := 150;
 end;
 
 destructor TFrmModuleGPO.Destroy;
