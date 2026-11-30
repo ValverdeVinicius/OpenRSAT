@@ -1879,7 +1879,9 @@ begin
   Action_Rename.Caption := rsRename;
   Action_Duplicate.Caption := rsGPOActionDuplicate;
   Action_Link.Caption := rsGPOActionLink;
+  Action_Link.Hint := 'Link this GPO to a domain or an OU';
   Action_PolicyEditor.Caption := 'Policy editor';
+  Action_PolicyEditor.Hint := 'Edit this GPO with the ADMX/ADML templates';
   Action_Delete.Caption := rsDelete;
 
   Label_GPOList.Caption := rsGPOList;

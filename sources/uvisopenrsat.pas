@@ -38,6 +38,7 @@ uses
   uvispropertieslist,
   uldapconfigs,
   ufrmmodule,
+  ufrmmodulegpo,
   ufrmmodules,
   ursatoption,
   ursatldapclientui,
@@ -607,6 +608,7 @@ begin
   fVisPropertiesList := TVisPropertiesList.Create(Self);
 
   RegisterModule(TFrmModuleADUC.Create(Self));
+  RegisterModule(TFrmModuleGPO.Create(Self));
   RegisterModule(TFrmModuleDNS.Create(Self));
   RegisterModule(TFrmModuleSitesAndServices.Create(Self));
   RegisterModule(TFrmModuleADSI.Create(Self));

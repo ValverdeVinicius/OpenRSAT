@@ -72,17 +72,19 @@ object FrmModuleGPO: TFrmModuleGPO
       object ToolButton_PolicyEditor: TToolButton
         Left = 214
         Top = 2
+        Width = 90
         Action = Action_PolicyEditor
-        Style = tbsButton
+        Style = tbsTextButton
       end
       object ToolButton_Link: TToolButton
-        Left = 271
+        Left = 309
         Top = 2
+        Width = 75
         Action = Action_Link
-        Style = tbsButton
+        Style = tbsTextButton
       end
       object ToolButton_Delete: TToolButton
-        Left = 328
+        Left = 389
         Top = 2
         Action = Action_Delete
         Style = tbsButton
