@@ -94,10 +94,10 @@ object FrmModuleGPO: TFrmModuleGPO
     Left = 0
     Height = 372
     Top = 28
-    Width = 260
+    Width = 320
     Align = alLeft
     ClientHeight = 372
-    ClientWidth = 260
+    ClientWidth = 320
     TabOrder = 1
     object Label_GPOList: TLabel
       Left = 8
@@ -111,7 +111,7 @@ object FrmModuleGPO: TFrmModuleGPO
       Left = 1
       Height = 330
       Top = 23
-      Width = 258
+      Width = 318
       Align = alClient
       Header.AutoSizeIndex = -1
       Header.Columns = <      
@@ -119,7 +119,7 @@ object FrmModuleGPO: TFrmModuleGPO
           Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
           Position = 0
           Text = 'Display name'
-          Width = 140
+          Width = 170
           PropertyName = 'displayName'
         end      
         item
@@ -133,7 +133,7 @@ object FrmModuleGPO: TFrmModuleGPO
           Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
           Position = 2
           Text = 'Modified'
-          Width = 70
+          Width = 80
           PropertyName = 'whenChanged'
         end>
       Header.DefaultHeight = 18
@@ -163,10 +163,11 @@ object FrmModuleGPO: TFrmModuleGPO
     end
   end
   object Splitter1: TSplitter
-    Left = 260
+    Left = 320
     Height = 372
     Top = 28
     Width = 5
+    Align = alLeft
   end
   object PageControl1: TPageControl
     Left = 265

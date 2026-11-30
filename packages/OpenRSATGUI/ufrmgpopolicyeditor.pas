@@ -50,6 +50,7 @@ type
     fBrowseButton: TButton;
     fReloadButton: TButton;
     fTree: TTreeView;
+    fSplitter: TSplitter;
     fPolicyList: TListView;
     fExplain: TMemo;
     fStatusGroup: TRadioGroup;
@@ -95,26 +96,65 @@ type
 /// Default directory looked up for the ADMX/ADML files.
 function DefaultADMXPath: RawUtf8;
 
+/// True when the directory exists and contains at least one *.admx file.
+function ADMXPathHasTemplates(const ADirectory: RawUtf8): Boolean;
+
 implementation
+
+function PathHasADMX(const ADirectory: RawUtf8): Boolean;
+var
+  SearchRec: TSearchRec;
+begin
+  result := False;
+  if (ADirectory = '') or not DirectoryExists(string(ADirectory)) then
+    Exit;
+  if (FindFirst(IncludeTrailingPathDelimiter(string(ADirectory)) + '*.admx',
+    faAnyFile, SearchRec) = 0) then
+  begin
+    result := (SearchRec.Name <> '.') and (SearchRec.Name <> '..');
+    FindClose(SearchRec);
+  end;
+end;
+
+function ADMXPathHasTemplates(const ADirectory: RawUtf8): Boolean;
+begin
+  result := PathHasADMX(ADirectory);
+end;
 
 function DefaultADMXPath: RawUtf8;
 var
-  Value: RawUtf8;
+  Candidates: array[0..10] of RawUtf8;
+  i: Integer;
 begin
-  Value := RawUtf8(GetEnvironmentVariable('OPENRSAT_ADMX'));
-  if (Value <> '') and DirectoryExists(string(Value)) then
-    Exit(Value);
-
   {$IFDEF WINDOWS}
-  Value := RawUtf8(GetEnvironmentVariable('SystemRoot'));
-  if (Value = '') then
-    Value := 'C:\Windows';
-  result := Value + '\PolicyDefinitions';
+  Candidates[0] := RawUtf8(GetEnvironmentVariable('OPENRSAT_ADMX'));
+  Candidates[1] := RawUtf8(GetEnvironmentVariable('SystemRoot')) +
+    '\PolicyDefinitions';
+  Candidates[2] := ExtractFilePath(ParamStr(0)) + 'PolicyDefinitions';
+  Candidates[3] := RawUtf8(GetUserDir) + 'PolicyDefinitions';
+  for i := 0 to 3 do
+    if PathHasADMX(Candidates[i]) then
+      Exit(Candidates[i]);
+  result := Candidates[1];
   {$ELSE}
-  Value := RawUtf8(GetUserDir) + 'PolicyDefinitions';
-  if DirectoryExists(string(Value)) then
-    Exit(Value);
-  result := '/usr/share/PolicyDefinitions';
+  Candidates[0] := RawUtf8(GetEnvironmentVariable('OPENRSAT_ADMX'));
+  Candidates[1] := RawUtf8(GetUserDir) + '.local/share/OpenRSAT/PolicyDefinitions';
+  Candidates[2] := RawUtf8(GetUserDir) + '.config/OpenRSAT/PolicyDefinitions';
+  Candidates[3] := RawUtf8(GetUserDir) + 'PolicyDefinitions';
+  Candidates[4] := RawUtf8(GetCurrentDir) + '/PolicyDefinitions';
+  Candidates[5] := ExtractFilePath(ParamStr(0)) + 'PolicyDefinitions';
+  Candidates[6] := '/usr/local/share/OpenRSAT/PolicyDefinitions';
+  Candidates[7] := '/usr/share/OpenRSAT/PolicyDefinitions';
+  Candidates[8] := '/usr/local/share/PolicyDefinitions';
+  Candidates[9] := '/usr/share/PolicyDefinitions';
+  // Debian/Ubuntu samba package ships a valid ADMX/ADML set here.
+  Candidates[10] := '/usr/share/samba/admx';
+  for i := Low(Candidates) to High(Candidates) do
+    if PathHasADMX(Candidates[i]) then
+      Exit(Candidates[i]);
+  // No local template set: the caller can still fetch the Central Store or
+  // let the user choose a folder.
+  result := '';
   {$ENDIF}
 end;
 
@@ -129,8 +169,16 @@ begin
   fUserPol := AUserPol;
 
   Caption := 'Group Policy Management Editor';
-  Width := 1060;
-  Height := 720;
+  Width := 1240;
+  Height := 820;
+  // Keep the dialog usable on smaller screens (the bottom buttons must stay
+  // reachable).
+  if (Screen.WorkAreaWidth > 200) and (Width > Screen.WorkAreaWidth - 40) then
+    Width := Screen.WorkAreaWidth - 40;
+  if (Screen.WorkAreaHeight > 200) and (Height > Screen.WorkAreaHeight - 40) then
+    Height := Screen.WorkAreaHeight - 40;
+  Constraints.MinWidth := 900;
+  Constraints.MinHeight := 600;
   Position := poScreenCenter;
   BorderStyle := bsSizeable;
   KeyPreview := True;
@@ -142,7 +190,20 @@ begin
   else
     fTemplatesPath := DefaultADMXPath;
   fPathEdit.Text := string(fTemplatesPath);
-  LoadTemplates;
+
+  if ADMXPathHasTemplates(fTemplatesPath) then
+    LoadTemplates
+  else
+  begin
+    // Do not block the user with an error dialog on startup: the editor is
+    // still usable, and the user can browse to the right folder.
+    BuildTree;
+    fStatusLabel.Caption :=
+      'No PolicyDefinitions folder loaded. Click Browse... to select it.';
+    fExplain.Lines.Text :=
+      'Select the folder that contains the ADMX/ADML files, or check that ' +
+      'the ADMX Central Store is available on the SYSVOL.';
+  end;
 end;
 
 procedure TFrmGPOPolicyEditor.BuildControls;
@@ -182,7 +243,7 @@ begin
   fBottomPanel := TPanel.Create(Self);
   fBottomPanel.Parent := Self;
   fBottomPanel.Align := alBottom;
-  fBottomPanel.Height := 46;
+  fBottomPanel.Height := 52;
   fBottomPanel.BevelOuter := bvNone;
 
   fApplyButton := TButton.Create(Self);
@@ -208,15 +269,20 @@ begin
   fTree := TTreeView.Create(Self);
   fTree.Parent := Self;
   fTree.Align := alLeft;
-  fTree.Width := 300;
+  fTree.Width := 340;
   fTree.ReadOnly := True;
   fTree.HideSelection := False;
   fTree.OnChange := @TreeChanged;
 
+  fSplitter := TSplitter.Create(Self);
+  fSplitter.Parent := Self;
+  fSplitter.Align := alLeft;
+  fSplitter.Width := 5;
+
   fPolicyList := TListView.Create(Self);
   fPolicyList.Parent := Self;
   fPolicyList.Align := alTop;
-  fPolicyList.Height := 210;
+  fPolicyList.Height := 260;
   fPolicyList.ViewStyle := vsReport;
   fPolicyList.RowSelect := True;
   fPolicyList.ReadOnly := True;
@@ -225,25 +291,25 @@ begin
   with fPolicyList.Columns.Add do
   begin
     Caption := 'Setting';
-    Width := 430;
+    Width := 600;
   end;
   with fPolicyList.Columns.Add do
   begin
     Caption := 'State';
-    Width := 120;
+    Width := 140;
   end;
 
   fExplain := TMemo.Create(Self);
   fExplain.Parent := Self;
   fExplain.Align := alTop;
-  fExplain.Height := 100;
+  fExplain.Height := 120;
   fExplain.ReadOnly := True;
   fExplain.ScrollBars := ssVertical;
 
   fStatusGroup := TRadioGroup.Create(Self);
   fStatusGroup.Parent := Self;
   fStatusGroup.Align := alTop;
-  fStatusGroup.Height := 58;
+  fStatusGroup.Height := 64;
   fStatusGroup.Caption := 'Policy state';
   fStatusGroup.Columns := 3;
   fStatusGroup.Items.Add('Not Configured');

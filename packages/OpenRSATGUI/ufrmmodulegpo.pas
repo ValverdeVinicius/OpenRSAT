@@ -610,16 +610,24 @@ begin
   EnsureRegistryPols(GPO);
 
   Directory := fModule.GPOOption.ADMXPath;
-  if (Directory = '') or not DirectoryExists(string(Directory)) then
+
+  // 1. Use the configured/local templates when they really contain ADMX.
+  // 2. Otherwise try the ADMX Central Store on the SYSVOL.
+  // 3. Otherwise let the editor open with a prompt to choose a folder.
+  if not ADMXPathHasTemplates(Directory) then
   begin
-    // No local templates: copy the ADMX Central Store from the SYSVOL.
     FetchDirectory := IncludeTrailingPathDelimiter(GetTempDir) +
       'openrsat-policydefinitions';
     if fGPT.FetchPolicyDefinitions(FetchDirectory, FetchedPath) then
       Directory := FetchedPath;
   end;
-  if (Directory = '') then
-    Directory := DefaultADMXPath;
+
+  if not ADMXPathHasTemplates(Directory) then
+  begin
+    FetchedPath := DefaultADMXPath;
+    if (FetchedPath <> '') then
+      Directory := FetchedPath;
+  end;
 
   Templates := TADMXTemplates.Create;
   try
@@ -628,8 +636,9 @@ begin
     try
       Editor.ShowModal;
 
-      // Never persist the temporary Central Store copy as the user setting.
-      if (Editor.TemplatesPath <> '') and
+      // Never persist the temporary Central Store copy as the user setting,
+      // and only remember a folder that really contains ADMX files.
+      if ADMXPathHasTemplates(Editor.TemplatesPath) and
          (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
          (Pos(IncludeTrailingPathDelimiter(GetTempDir),
            Editor.TemplatesPath) <> 1) then
