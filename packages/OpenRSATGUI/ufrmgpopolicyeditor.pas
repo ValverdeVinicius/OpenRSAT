@@ -125,7 +125,7 @@ end;
 
 function DefaultADMXPath: RawUtf8;
 var
-  Candidates: array[0..10] of RawUtf8;
+  Candidates: array[0..11] of RawUtf8;
   i: Integer;
 begin
   {$IFDEF WINDOWS}
@@ -141,16 +141,17 @@ begin
   {$ELSE}
   Candidates[0] := RawUtf8(GetEnvironmentVariable('OPENRSAT_ADMX'));
   Candidates[1] := RawUtf8(GetUserDir) + '.local/share/OpenRSAT/PolicyDefinitions';
-  Candidates[2] := RawUtf8(GetUserDir) + '.config/OpenRSAT/PolicyDefinitions';
-  Candidates[3] := RawUtf8(GetUserDir) + 'PolicyDefinitions';
-  Candidates[4] := RawUtf8(GetCurrentDir) + '/PolicyDefinitions';
-  Candidates[5] := ExtractFilePath(ParamStr(0)) + 'PolicyDefinitions';
-  Candidates[6] := '/usr/local/share/OpenRSAT/PolicyDefinitions';
-  Candidates[7] := '/usr/share/OpenRSAT/PolicyDefinitions';
-  Candidates[8] := '/usr/local/share/PolicyDefinitions';
-  Candidates[9] := '/usr/share/PolicyDefinitions';
+  Candidates[2] := RawUtf8(GetUserDir) + '.local/share/OpenRSAT';
+  Candidates[3] := RawUtf8(GetUserDir) + '.config/OpenRSAT/PolicyDefinitions';
+  Candidates[4] := RawUtf8(GetUserDir) + 'PolicyDefinitions';
+  Candidates[5] := RawUtf8(GetCurrentDir) + '/PolicyDefinitions';
+  Candidates[6] := ExtractFilePath(ParamStr(0)) + 'PolicyDefinitions';
+  Candidates[7] := '/usr/local/share/OpenRSAT/PolicyDefinitions';
+  Candidates[8] := '/usr/share/OpenRSAT/PolicyDefinitions';
+  Candidates[9] := '/usr/local/share/PolicyDefinitions';
+  Candidates[10] := '/usr/share/PolicyDefinitions';
   // Debian/Ubuntu samba package ships a valid ADMX/ADML set here.
-  Candidates[10] := '/usr/share/samba/admx';
+  Candidates[11] := '/usr/share/samba/admx';
   for i := Low(Candidates) to High(Candidates) do
     if PathHasADMX(Candidates[i]) then
       Exit(Candidates[i]);

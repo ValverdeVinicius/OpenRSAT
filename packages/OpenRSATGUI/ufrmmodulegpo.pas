@@ -611,15 +611,22 @@ begin
 
   Directory := fModule.GPOOption.ADMXPath;
 
-  // 1. Use the configured/local templates when they really contain ADMX.
-  // 2. Otherwise try the ADMX Central Store on the SYSVOL.
-  // 3. Otherwise let the editor open with a prompt to choose a folder.
+  // 1. Use the explicitly configured folder when it really contains ADMX.
+  // 2. Otherwise download the authoritative Central Store from the SYSVOL
+  //    (cached under ~/.local/share/OpenRSAT/PolicyDefinitions).
+  // 3. Otherwise fall back to a local PolicyDefinitions folder.
+  // 4. Otherwise let the editor open with a prompt to choose a folder.
   if not ADMXPathHasTemplates(Directory) then
   begin
-    FetchDirectory := IncludeTrailingPathDelimiter(GetTempDir) +
-      'openrsat-policydefinitions';
-    if fGPT.FetchPolicyDefinitions(FetchDirectory, FetchedPath) then
-      Directory := FetchedPath;
+    FetchDirectory := IncludeTrailingPathDelimiter(GetUserDir) +
+      '.local/share/OpenRSAT';
+    Screen.Cursor := crHourGlass;
+    try
+      if fGPT.FetchPolicyDefinitions(FetchDirectory, FetchedPath) then
+        Directory := FetchedPath;
+    finally
+      Screen.Cursor := crDefault;
+    end;
   end;
 
   if not ADMXPathHasTemplates(Directory) then

@@ -1091,11 +1091,11 @@ begin
   RemoteDirectory := FormatUtf8('%\Policies', [GetDomainName]);
 
   if UseKerberos then
-    result := RunTool(ExePath, [ShareUrl, '-k', '-D', RemoteDirectory,
-      '-Tc', TarFile, 'PolicyDefinitions'], TarOutput)
+    result := RunTool(ExePath, [ShareUrl, '-k', '-t', '5', '-D',
+      RemoteDirectory, '-Tc', TarFile, 'PolicyDefinitions'], TarOutput)
   else
-    result := RunTool(ExePath, [ShareUrl, '-U', Credentials, '-D',
-      RemoteDirectory, '-Tc', TarFile, 'PolicyDefinitions'], TarOutput);
+    result := RunTool(ExePath, [ShareUrl, '-U', Credentials, '-t', '5',
+      '-D', RemoteDirectory, '-Tc', TarFile, 'PolicyDefinitions'], TarOutput);
 
   if not result then
   begin
