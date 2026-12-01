@@ -113,7 +113,7 @@ object FrmModuleGPO: TFrmModuleGPO
       Top = 23
       Width = 318
       Align = alClient
-      Header.AutoSizeIndex = -1
+      Header.AutoSizeIndex = 0
       Header.Columns = <      
         item
           Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
@@ -140,7 +140,7 @@ object FrmModuleGPO: TFrmModuleGPO
       Header.Height = 28
       Header.MaxHeight = 101
       Header.MinHeight = 19
-      Header.Options = [hoColumnResize, hoDblClickResize, hoDrag, hoShowSortGlyphs, hoVisible, hoHeaderClickAutoSort]
+      Header.Options = [hoColumnResize, hoDblClickResize, hoDrag, hoShowSortGlyphs, hoVisible, hoHeaderClickAutoSort, hoAutoResize]
       Header.Style = hsFlatButtons
       Images = CoreDataModule.ImageList1
       TabOrder = 1
@@ -283,7 +283,7 @@ object FrmModuleGPO: TFrmModuleGPO
           Top = 0
           Width = 418
           Align = alClient
-          Header.AutoSizeIndex = -1
+          Header.AutoSizeIndex = 1
           Header.Columns = <          
             item
               Options = [coAllowClick, coDraggable, coEnabled, coParentBidiMode, coParentColor, coResizable, coShowDropMark, coVisible, coAllowFocus, coWrapCaption, coEditable]
@@ -310,7 +310,7 @@ object FrmModuleGPO: TFrmModuleGPO
           Header.Height = 28
           Header.MaxHeight = 101
           Header.MinHeight = 19
-          Header.Options = [hoColumnResize, hoDblClickResize, hoDrag, hoShowSortGlyphs, hoVisible, hoHeaderClickAutoSort]
+          Header.Options = [hoColumnResize, hoDblClickResize, hoDrag, hoShowSortGlyphs, hoVisible, hoHeaderClickAutoSort, hoAutoResize]
           Header.Style = hsFlatButtons
           Images = CoreDataModule.ImageList1
           TabOrder = 0

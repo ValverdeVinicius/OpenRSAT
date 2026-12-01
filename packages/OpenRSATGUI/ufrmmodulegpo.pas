@@ -1947,8 +1947,12 @@ begin
   // otherwise cover them, making the splitter impossible to grab.
   Splitter1.BringToFront;
   Splitter1.MinSize := 150;
+  Splitter1.Width := 8;
+  Splitter1.Beveled := True;
   Splitter_Configuration.BringToFront;
   Splitter_Configuration.MinSize := 150;
+  Splitter_Configuration.Width := 8;
+  Splitter_Configuration.Beveled := True;
 end;
 
 destructor TFrmModuleGPO.Destroy;

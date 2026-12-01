@@ -71,6 +71,7 @@ type
     procedure FillPolicyList;
     procedure TreeChanged(Sender: TObject; Node: TTreeNode);
     procedure PolicyListSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure PolicyListResize(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure ReloadClick(Sender: TObject);
     procedure StateChanged(Sender: TObject);
@@ -222,7 +223,10 @@ begin
   if Assigned(fTree) then
     fTree.OnChange := nil;
   if Assigned(fPolicyList) then
+  begin
     fPolicyList.OnSelectItem := nil;
+    fPolicyList.OnResize := nil;
+  end;
   if Assigned(fStatusGroup) then
     fStatusGroup.OnClick := nil;
   if Assigned(fApplyButton) then
@@ -304,7 +308,8 @@ begin
   fSplitter := TSplitter.Create(Self);
   fSplitter.Parent := Self;
   fSplitter.Align := alLeft;
-  fSplitter.Width := 5;
+  fSplitter.Width := 8;
+  fSplitter.Beveled := True;
 
   fTree := TTreeView.Create(Self);
   fTree.Parent := Self;
@@ -349,7 +354,8 @@ begin
   fGridSplitter := TSplitter.Create(Self);
   fGridSplitter.Parent := fRightPanel;
   fGridSplitter.Align := alTop;
-  fGridSplitter.Height := 5;
+  fGridSplitter.Height := 8;
+  fGridSplitter.Beveled := True;
   fGridSplitter.Cursor := crVSplit;
   fGridSplitter.MinSize := 100;
   fGridSplitter.ResizeAnchor := akTop;
@@ -373,6 +379,7 @@ begin
     Caption := 'State';
     Width := 140;
   end;
+  fPolicyList.OnResize := @PolicyListResize;
 
   fElementPanel := TPanel.Create(Self);
   fElementPanel.Parent := fScrollBox;
@@ -908,6 +915,18 @@ begin
         end;
     end;
   end;
+end;
+
+procedure TFrmGPOPolicyEditor.PolicyListResize(Sender: TObject);
+var
+  NewWidth: Integer;
+begin
+  if not Assigned(fPolicyList) or (fPolicyList.Columns.Count < 2) then
+    Exit;
+  NewWidth := fPolicyList.ClientWidth - fPolicyList.Columns[1].Width - 4;
+  if (NewWidth < 200) then
+    NewWidth := 200;
+  fPolicyList.Columns[0].Width := NewWidth;
 end;
 
 procedure TFrmGPOPolicyEditor.ApplyClick(Sender: TObject);
