@@ -185,7 +185,7 @@ end;
 
 function TGPTCore.EnsureShareConnected: Boolean;
 var
-  NetResource: TNetResource;
+  NetResource: TNetResourceW;
   UncShareRoot: RawUtf8;
   RemoteName, UserName, Password: WideString;
   Err: DWORD;
@@ -236,7 +236,7 @@ var
   begin
     if FindFirst(ADirectory + '\*', faAnyFile, SearchRec) <> 0 then
     begin
-      FindClose(SearchRec);
+      SysUtils.FindClose(SearchRec);
       Exit;
     end;
     try
@@ -261,7 +261,7 @@ var
         end;
       until FindNext(SearchRec) <> 0;
     finally
-      FindClose(SearchRec);
+      SysUtils.FindClose(SearchRec);
     end;
   end;
 begin
@@ -521,7 +521,7 @@ var
 begin
   result := '';
 
-  PathEnv := GetEnvironmentVariable('PATH');
+  PathEnv := SysUtils.GetEnvironmentVariable('PATH');
   Start := 1;
   repeat
     Sep := PosEx(':', PathEnv, Start);
@@ -1046,7 +1046,7 @@ var
       faAnyFile, Rec) = 0) then
     begin
       result := (Rec.Name <> '.') and (Rec.Name <> '..');
-      FindClose(Rec);
+      SysUtils.FindClose(Rec);
     end;
   end;
 {$ENDIF}
@@ -1144,7 +1144,7 @@ begin
       end;
     until (FindNext(SearchRec) <> 0);
   finally
-    FindClose(SearchRec);
+    SysUtils.FindClose(SearchRec);
   end;
 
   result := (ALocalPath <> '');
