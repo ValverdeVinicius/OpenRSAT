@@ -1,6 +1,6 @@
 [submodule "submodules/mORMot2"]
 	path = submodules/mORMot2
-	url = https://github.com/synopse/mORMot2.git
+	url = https://github.com/ValverdeVinicius/mORMot2.git
 [submodule "submodules/pltis_utils"]
 	path = submodules/pltis_utils
 	url = https://github.com/tranquilit/pltis_utils.git
@@ -18,4 +18,4 @@
 	url = https://github.com/tranquilit/pltis_uicomponents
 [submodule "submodules/pltis_djoin"]
 	path = submodules/pltis_djoin
-	url = https://github.com/tranquilit/pltis_djoin.git
+	url = https://github.com/ValverdeVinicius/pltis_djoin.git
