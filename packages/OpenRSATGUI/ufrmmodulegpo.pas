@@ -1889,6 +1889,8 @@ constructor TFrmModuleGPO.CreateOwned(Context: IOpenRSATUIContext;
 begin
   inherited Create(AOwner);
 
+  PageControl1.ActivePage := TabSheet_Summary;
+
   fLog := TOpenRSATLog;
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, 'Create', Self);

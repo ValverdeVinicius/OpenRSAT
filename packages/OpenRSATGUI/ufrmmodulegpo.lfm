@@ -174,7 +174,6 @@ object FrmModuleGPO: TFrmModuleGPO
     Height = 372
     Top = 28
     Width = 535
-    ActivePage = TabSheet_Summary
     Align = alClient
     TabOrder = 3
     object TabSheet_Summary: TTabSheet

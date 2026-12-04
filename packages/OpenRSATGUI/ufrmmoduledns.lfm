@@ -385,7 +385,6 @@ object FrmModuleDNS: TFrmModuleDNS
       Height = 316
       Top = 33
       Width = 625
-      ActivePage = TabSheet1
       Align = alClient
       Options = [nboDoChangeOnSetIndex]
       ShowTabs = False

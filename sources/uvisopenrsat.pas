@@ -425,6 +425,11 @@ end;
 
 procedure TVisOpenRSAT.PageControl1Change(Sender: TObject);
 begin
+  if fModules = nil then
+    Exit;
+  if PageControl1.ActivePage = nil then
+    Exit;
+
   fModules.Change(PageControl1.ActivePage.Name);
   if fModules.ActiveModule.Module.NeedRefresh then
     fModules.ActiveModule.Refresh;
