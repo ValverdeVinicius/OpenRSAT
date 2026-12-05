@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <UserPkgLinks Version="3" Count="11">
+    <Item1>
+      <Name Value="MetaDarkStyle"/>
+      <Version Minor="9"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/metadarkstyle/metadarkstyle.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item1>
+    <Item2>
+      <Name Value="metadarkstyledsgn"/>
+      <Version Minor="9"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/metadarkstyle/metadarkstyledsgn.lpk"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item2>
+    <Item3>
+      <Name Value="metadarkstyledsgn226"/>
+      <Version Minor="9"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/metadarkstyle/metadarkstyledsgn226.lpk"/>
+      <LastUsed Value="2026/07/29 23:10:41"/>
+    </Item3>
+    <Item4>
+      <Name Value="mormot2"/>
+      <Version Major="2" Minor="4"/>
+      <Filename Value="/home/vinicius/lazarus/ccr/mORMot2/packages/lazarus/mormot2.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item4>
+    <Item5>
+      <Name Value="OpenRSATCore"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/packages/OpenRSATCore/OpenRSATCore.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item5>
+    <Item6>
+      <Name Value="OpenRSATGUI"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/packages/OpenRSATGUI/OpenRSATGUI.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item6>
+    <Item7>
+      <Name Value="pltis_djoin"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/pltis_djoin/pack/pltis_djoin.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item7>
+    <Item8>
+      <Name Value="pltis_uicomponents"/>
+      <Version Major="1"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/pltis_uicomponents/pack/pltis_uicomponents.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item8>
+    <Item9>
+      <Name Value="pltis_uicomponents_rtti"/>
+      <Version Major="1"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/pltis_uicomponents/pack/pltis_uicomponents_rtti.lpk"/>
+      <LastUsed Value="2026/07/29 23:08:38"/>
+    </Item9>
+    <Item10>
+      <Name Value="pltis_utils"/>
+      <Version Major="1" Minor="2"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/pltis_utils/pltis_utils.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item10>
+    <Item11>
+      <Name Value="virtualtreeview_package"/>
+      <Version Major="5" Minor="5" Release="3" Build="1"/>
+      <Filename Value="/home/vinicius/Fontes/OpenRSAT/submodules/pltis_virtualtrees/virtualtreeview_package.lpk"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item11>
+  </UserPkgLinks>
+  <GlobalPkgLinks Version="3" Count="48">
+    <Item1>
+      <Name Value="buildintf"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item1>
+    <Item2>
+      <Name Value="chmhelppkg"/>
+      <Version Minor="2" Release="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item2>
+    <Item3>
+      <Name Value="cmdlinedebuggerbase"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item3>
+    <Item4>
+      <Name Value="codetools"/>
+      <Version Major="1" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item4>
+    <Item5>
+      <Name Value="cody"/>
+      <Version Major="1" Minor="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item5>
+    <Item6>
+      <Name Value="datetimectrls"/>
+      <Version Major="1" Minor="5" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item6>
+    <Item7>
+      <Name Value="datetimectrlsdsgn"/>
+      <Version Major="1" Minor="5" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item7>
+    <Item8>
+      <Name Value="dbflaz"/>
+      <Version Minor="1" Release="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item8>
+    <Item9>
+      <Name Value="debuggerintf"/>
+      <Version Minor="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item9>
+    <Item10>
+      <Name Value="externhelp"/>
+      <Version Major="1" Minor="3"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item10>
+    <Item11>
+      <Name Value="fcl"/>
+      <Version Major="1" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item11>
+    <Item12>
+      <Name Value="fpcunitide"/>
+      <Version Minor="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item12>
+    <Item13>
+      <Name Value="fpdebug"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item13>
+    <Item14>
+      <Name Value="freetypelaz"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item14>
+    <Item15>
+      <Name Value="ideconfig"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item15>
+    <Item16>
+      <Name Value="idedebugger"/>
+      <Version Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item16>
+    <Item17>
+      <Name Value="ideintf"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item17>
+    <Item18>
+      <Name Value="idepackager"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item18>
+    <Item19>
+      <Name Value="ideproject"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item19>
+    <Item20>
+      <Name Value="ideutilspkg"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item20>
+    <Item21>
+      <Name Value="instantfpclaz"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item21>
+    <Item22>
+      <Name Value="jcfbase"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item22>
+    <Item23>
+      <Name Value="jcfidelazarus"/>
+      <Version Major="2"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item23>
+    <Item24>
+      <Name Value="laz.virtualtreeview_package"/>
+      <Version Major="5" Minor="5" Release="3" Build="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item24>
+    <Item25>
+      <Name Value="lazcontroldsgn"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item25>
+    <Item26>
+      <Name Value="lazcontrols"/>
+      <Version Major="1" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item26>
+    <Item27>
+      <Name Value="lazdaemon"/>
+      <Version Minor="9" Release="9"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item27>
+    <Item28>
+      <Name Value="lazdebuggerfp"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item28>
+    <Item29>
+      <Name Value="lazdebuggerfplldb"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item29>
+    <Item30>
+      <Name Value="lazdebuggergdbmi"/>
+      <Version Minor="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item30>
+    <Item31>
+      <Name Value="lazdebuggerintf"/>
+      <Version Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item31>
+    <Item32>
+      <Name Value="lazdebuggerlldb"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item32>
+    <Item33>
+      <Name Value="lazedit"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item33>
+    <Item34>
+      <Name Value="laztestinsight"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item34>
+    <Item35>
+      <Name Value="lazutils"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item35>
+    <Item36>
+      <Name Value="lcl"/>
+      <Version Major="4" Minor="6"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item36>
+    <Item37>
+      <Name Value="lclbase"/>
+      <Version Major="4" Minor="6"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item37>
+    <Item38>
+      <Name Value="lclextensions_package"/>
+      <Version Minor="6" Release="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item38>
+    <Item39>
+      <Name Value="leakview"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item39>
+    <Item40>
+      <Name Value="lhelpcontrolpkg"/>
+      <Version Minor="2"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item40>
+    <Item41>
+      <Name Value="memdslaz"/>
+      <Version Major="1" Minor="2" Release="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item41>
+    <Item42>
+      <Name Value="projtemplates"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item42>
+    <Item43>
+      <Name Value="runtimetypeinfocontrols"/>
+      <Version Minor="1"/>
+      <LastUsed Value="2026/07/29 23:08:38"/>
+    </Item43>
+    <Item44>
+      <Name Value="sdflaz"/>
+      <Version Minor="1" Release="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item44>
+    <Item45>
+      <Name Value="sqldblaz"/>
+      <Version Major="1" Release="2"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item45>
+    <Item46>
+      <Name Value="synedit"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item46>
+    <Item47>
+      <Name Value="syneditdsgn"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/11/30 00:03:42"/>
+    </Item47>
+    <Item48>
+      <Name Value="tachartlazaruspkg"/>
+      <Version Major="1"/>
+      <LastUsed Value="2026/12/05 18:30:14"/>
+    </Item48>
+  </GlobalPkgLinks>
+</CONFIG>

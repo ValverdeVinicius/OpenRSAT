@@ -1,2 +1,2 @@
 const
-  VERSION = '0.4.596';
+  VERSION = '0.4.597';

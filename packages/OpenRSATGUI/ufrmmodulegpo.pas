@@ -159,6 +159,7 @@ type
       Node: PVirtualNode; Column: TColumnIndex);
     procedure TisGrid_RegistryValuesFocusChanged(Sender: TBaseVirtualTree;
       Node: PVirtualNode; Column: TColumnIndex);
+    procedure ToolBar1Resize(Sender: TObject);
   private
     fLog: TSynLogClass;
 
@@ -169,6 +170,7 @@ type
     fGPOs: TGPOList;
     fStagedChanges: TGPOModificationDynArray;
     fCatalog: TGPOCatalogItemDynArray;
+    fADMXTemplates: TADMXTemplates;
     fRegPolUser: TGPRegPol;
     fRegPolMachine: TGPRegPol;
     fRegPolUserDirty: Boolean;
@@ -602,7 +604,6 @@ end;
 procedure TFrmModuleGPO.Action_PolicyEditorExecute(Sender: TObject);
 var
   GPO: TGPO;
-  Templates: TADMXTemplates;
   Editor: TFrmGPOPolicyEditor;
   Directory, FetchDirectory, FetchedPath: RawUtf8;
 begin
@@ -613,6 +614,13 @@ begin
   EnsureRegistryPols(GPO);
 
   Directory := fModule.GPOOption.ADMXPath;
+
+  // Reuse the templates already loaded in this session: reopening the editor
+  // should not parse the ADMX/ADML files again.
+  if not ADMXPathHasTemplates(Directory) and Assigned(fADMXTemplates) and
+     (fADMXTemplates.LoadedDirectory <> '') and
+     ADMXPathHasTemplates(fADMXTemplates.LoadedDirectory) then
+    Directory := fADMXTemplates.LoadedDirectory;
 
   // 1. Use the explicitly configured folder when it really contains ADMX.
   // 2. Otherwise download the authoritative Central Store from the SYSVOL
@@ -639,42 +647,50 @@ begin
       Directory := FetchedPath;
   end;
 
-  Templates := TADMXTemplates.Create;
+  // Remember the folder actually used (including the local Central Store
+  // cache) so the next open does not download and parse the templates again.
+  if ADMXPathHasTemplates(Directory) and
+     (Directory <> fModule.GPOOption.ADMXPath) and
+     (Pos(IncludeTrailingPathDelimiter(GetTempDir), Directory) <> 1) then
+  begin
+    fModule.GPOOption.ADMXPath := Directory;
+    fModule.GPOOption.Save;
+  end;
+
+  if not Assigned(fADMXTemplates) then
+    fADMXTemplates := TADMXTemplates.Create;
+
+  Editor := TFrmGPOPolicyEditor.Create(Self, fADMXTemplates,
+    fRegPolMachine, fRegPolUser, Directory);
   try
-    Editor := TFrmGPOPolicyEditor.Create(Self, Templates,
-      fRegPolMachine, fRegPolUser, Directory);
-    try
-      Editor.ShowModal;
+    Editor.ShowModal;
 
-      // Never persist the temporary Central Store copy as the user setting,
-      // and only remember a folder that really contains ADMX files.
-      if Editor.TemplatesPathChanged and
-         ADMXPathHasTemplates(Editor.TemplatesPath) and
-         (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
-         (Pos(IncludeTrailingPathDelimiter(GetTempDir),
-           Editor.TemplatesPath) <> 1) then
-      begin
-        fModule.GPOOption.ADMXPath := Editor.TemplatesPath;
-        fModule.GPOOption.Save;
-      end;
+    // Never persist the temporary Central Store copy as the user setting,
+    // and only remember a folder that really contains ADMX files.
+    if Editor.TemplatesPathChanged and
+       ADMXPathHasTemplates(Editor.TemplatesPath) and
+       (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
+       (Pos(IncludeTrailingPathDelimiter(GetTempDir),
+         Editor.TemplatesPath) <> 1) then
+    begin
+      fModule.GPOOption.ADMXPath := Editor.TemplatesPath;
+      fModule.GPOOption.Save;
+    end;
 
-      if Editor.MachineModified then
-        fRegPolMachineDirty := True;
-      if Editor.UserModified then
-        fRegPolUserDirty := True;
+    if Editor.MachineModified then
+      fRegPolMachineDirty := True;
+    if Editor.UserModified then
+      fRegPolUserDirty := True;
 
-      if fRegPolMachineDirty or fRegPolUserDirty then
-      begin
-        // The GPT.INI version must follow the Registry.pol version, otherwise
-        // the clients keep using their cached copy.
-        CheckBox_UpdateGptIni.Checked := True;
-        SaveChanges;
-      end;
-    finally
-      Editor.Free;
+    if fRegPolMachineDirty or fRegPolUserDirty then
+    begin
+      // The GPT.INI version must follow the Registry.pol version, otherwise
+      // the clients keep using their cached copy.
+      CheckBox_UpdateGptIni.Checked := True;
+      SaveChanges;
     end;
   finally
-    Templates.Free;
+    Editor.Free;
   end;
 end;
 
@@ -1510,6 +1526,19 @@ begin
   SwitchConfigurationSource;
 end;
 
+procedure TFrmModuleGPO.ToolBar1Resize(Sender: TObject);
+begin
+  if not Assigned(Panel_Top) or not Assigned(ToolBar1) then
+    Exit;
+
+  // The toolbar is aligned to the top (not to the client) so that LCL computes
+  // its preferred height using the real width. When the buttons do not fit on
+  // one line they wrap to the next row and the toolbar grows; Panel_Top is not
+  // auto-sized (that would make LCL use Screen.Width and clip the extra rows),
+  // so it follows the toolbar height here.
+  Panel_Top.Height := ToolBar1.Top + ToolBar1.Height + Panel_Top.BevelWidth;
+end;
+
 procedure TFrmModuleGPO.TisGrid_RegistryValuesFocusChanged(
   Sender: TBaseVirtualTree; Node: PVirtualNode; Column: TColumnIndex);
 begin
@@ -1955,11 +1984,16 @@ begin
   Splitter_Configuration.MinSize := 150;
   Splitter_Configuration.Width := 8;
   Splitter_Configuration.Beveled := True;
+
+  // The translated captions change the button widths, so recalculate the
+  // toolbar height (it may now need one or more rows) and the top panel.
+  ToolBar1Resize(nil);
 end;
 
 destructor TFrmModuleGPO.Destroy;
 begin
   ClearList;
+  FreeAndNil(fADMXTemplates);
   FreeAndNil(fRegPolUser);
   FreeAndNil(fRegPolMachine);
   FreeAndNil(fGPT);

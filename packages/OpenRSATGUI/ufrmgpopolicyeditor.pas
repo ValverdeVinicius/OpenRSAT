@@ -55,8 +55,11 @@ type
     fRightPanel: TPanel;
     fPolicyList: TListView;
     fGridSplitter: TSplitter;
+    fPolicyTitle: TLabel;
+    fStatePanel: TPanel;
+    fStateLabel: TLabel;
+    fStateCombo: TComboBox;
     fExplain: TMemo;
-    fStatusGroup: TRadioGroup;
     fScrollBox: TScrollBox;
     fElementPanel: TPanel;
     fBottomPanel: TPanel;
@@ -85,8 +88,9 @@ type
     function PolicyState(APolicy: TADMXPolicy): TADMXPolicyState;
     function SelectedClass: TADMXPolicyClass;
     function SelectedCategory: RawUtf8;
-    procedure LoadTemplates;
+    procedure LoadTemplates(AForce: Boolean = False);
     procedure UpdateSummary;
+    function CompareGPONodes(Node1, Node2: TTreeNode): Integer;
   public
     constructor Create(AOwner: TComponent; ATemplates: TADMXTemplates;
       AMachinePol, AUserPol: TGPRegPol;
@@ -106,6 +110,13 @@ function DefaultADMXPath: RawUtf8;
 function ADMXPathHasTemplates(const ADirectory: RawUtf8): Boolean;
 
 implementation
+
+const
+  // Node.Data tags for the fixed nodes of the tree. Category nodes use the
+  // TADMXCategory object pointer instead.
+  TREE_MACHINE_ROOT = Pointer(-1);
+  TREE_USER_ROOT = Pointer(-2);
+  TREE_ALL_SETTINGS = Pointer(-3);
 
 function PathHasADMX(const ADirectory: RawUtf8): Boolean;
 var
@@ -227,8 +238,8 @@ begin
     fPolicyList.OnSelectItem := nil;
     fPolicyList.OnResize := nil;
   end;
-  if Assigned(fStatusGroup) then
-    fStatusGroup.OnClick := nil;
+  if Assigned(fStateCombo) then
+    fStateCombo.OnChange := nil;
   if Assigned(fApplyButton) then
     fApplyButton.OnClick := nil;
   if Assigned(fCloseButton) then
@@ -331,24 +342,49 @@ begin
   fScrollBox.Align := alClient;
   fScrollBox.BorderStyle := bsNone;
 
-  fStatusGroup := TRadioGroup.Create(Self);
-  fStatusGroup.Parent := fRightPanel;
-  fStatusGroup.Align := alTop;
-  fStatusGroup.Height := 64;
-  fStatusGroup.Caption := 'Policy state';
-  fStatusGroup.Columns := 3;
-  fStatusGroup.Items.Add('Not Configured');
-  fStatusGroup.Items.Add('Enabled');
-  fStatusGroup.Items.Add('Disabled');
-  fStatusGroup.ItemIndex := 0;
-  fStatusGroup.OnClick := @StateChanged;
-
   fExplain := TMemo.Create(Self);
   fExplain.Parent := fRightPanel;
   fExplain.Align := alTop;
-  fExplain.Height := 120;
+  fExplain.Height := 90;
   fExplain.ReadOnly := True;
   fExplain.ScrollBars := ssVertical;
+  fExplain.BorderStyle := bsSingle;
+
+  // "Policy state" row, as in the Microsoft editor: a compact combo box
+  // instead of a large radio group.
+  fStatePanel := TPanel.Create(Self);
+  fStatePanel.Parent := fRightPanel;
+  fStatePanel.Align := alTop;
+  fStatePanel.Height := 36;
+  fStatePanel.BevelOuter := bvNone;
+
+  fStateCombo := TComboBox.Create(Self);
+  fStateCombo.Parent := fStatePanel;
+  fStateCombo.Align := alLeft;
+  fStateCombo.Width := 180;
+  fStateCombo.Style := csDropDownList;
+  fStateCombo.Items.Add('Not Configured');
+  fStateCombo.Items.Add('Enabled');
+  fStateCombo.Items.Add('Disabled');
+  fStateCombo.ItemIndex := 0;
+  fStateCombo.Enabled := False;
+  fStateCombo.OnChange := @StateChanged;
+
+  fStateLabel := TLabel.Create(Self);
+  fStateLabel.Parent := fStatePanel;
+  fStateLabel.Align := alLeft;
+  fStateLabel.Width := 86;
+  fStateLabel.Layout := tlCenter;
+  fStateLabel.Caption := 'Policy state:';
+
+  fPolicyTitle := TLabel.Create(Self);
+  fPolicyTitle.Parent := fRightPanel;
+  fPolicyTitle.Align := alTop;
+  fPolicyTitle.Height := 26;
+  fPolicyTitle.Layout := tlCenter;
+  fPolicyTitle.Font.Style := [fsBold];
+  fPolicyTitle.ParentFont := False;
+  fPolicyTitle.Caption := 'Select a setting to edit it.';
 
   // Horizontal splitter: drag it to make the policy list taller/shorter.
   fGridSplitter := TSplitter.Create(Self);
@@ -377,7 +413,12 @@ begin
   with fPolicyList.Columns.Add do
   begin
     Caption := 'State';
-    Width := 140;
+    Width := 130;
+  end;
+  with fPolicyList.Columns.Add do
+  begin
+    Caption := 'Comment';
+    Width := 160;
   end;
   fPolicyList.OnResize := @PolicyListResize;
 
@@ -389,7 +430,7 @@ begin
   fElementPanel.Height := 0;
 end;
 
-procedure TFrmGPOPolicyEditor.LoadTemplates;
+procedure TFrmGPOPolicyEditor.LoadTemplates(AForce: Boolean);
 var
   Error: RawUtf8;
 begin
@@ -402,7 +443,7 @@ begin
 
   Screen.Cursor := crHourGlass;
   try
-    if not fTemplates.LoadDirectory(fTemplatesPath, Error) then
+    if not fTemplates.LoadDirectory(fTemplatesPath, Error, AForce) then
     begin
       MessageDlg('Group Policy templates',
         FormatUtf8('Unable to load the templates from "%": %',
@@ -436,9 +477,10 @@ var
 
   function EnsureNode(const AName: RawUtf8): TTreeNode;
   var
-    Index: Integer;
-    CategoryData: TADMXCategory;
+    Index, Sep: Integer;
+    CategoryData, AltCategory: TADMXCategory;
     ParentNode: TTreeNode;
+    DisplayName: RawUtf8;
   begin
     Index := Nodes.IndexOf(string(AName));
     if (Index >= 0) then
@@ -453,7 +495,21 @@ var
     if Assigned(CategoryData) then
       result := fTree.Items.AddChild(ParentNode, string(ADMXCategoryText(CategoryData)))
     else
-      result := fTree.Items.AddChild(ParentNode, string(AName));
+    begin
+      // A reference without a matching category definition (or with a broken
+      // namespace): show the local name instead of the internal namespace.
+      DisplayName := AName;
+      Sep := Pos('|', DisplayName);
+      if (Sep > 0) then
+        DisplayName := Copy(DisplayName, Sep + 1, MaxInt);
+      Sep := Pos(':', DisplayName);
+      if (Sep > 0) then
+        DisplayName := Copy(DisplayName, Sep + 1, MaxInt);
+      AltCategory := fTemplates.FindCategory(DisplayName);
+      if Assigned(AltCategory) then
+        DisplayName := ADMXCategoryText(AltCategory);
+      result := fTree.Items.AddChild(ParentNode, string(DisplayName));
+    end;
     result.Data := CategoryData;
     Nodes.AddObject(string(AName), result);
   end;
@@ -485,8 +541,8 @@ begin
     for i := 0 to fTemplates.CategoryCount - 1 do
     begin
       Category := fTemplates.GetCategory(i);
-      if (Used.IndexOf(string(Category.Name)) >= 0) then
-        EnsureNode(Category.Name);
+      if (Used.IndexOf(string(Category.QualifiedName)) >= 0) then
+        EnsureNode(Category.QualifiedName);
     end;
 
     // Categories referenced by a policy but absent from the ADMX files.
@@ -502,24 +558,48 @@ begin
   end;
 end;
 
+function TFrmGPOPolicyEditor.CompareGPONodes(Node1, Node2: TTreeNode): Integer;
+begin
+  // Keep "All Settings" as the first child of Administrative Templates.
+  if Node1.Data = TREE_ALL_SETTINGS then
+    Exit(-1);
+  if Node2.Data = TREE_ALL_SETTINGS then
+    Exit(1);
+  result := CompareText(Node1.Text, Node2.Text);
+end;
+
 procedure TFrmGPOPolicyEditor.BuildTree;
 var
   MachineRoot, UserRoot: TTreeNode;
+
+  function AddSide(const ACaption: string; ARootTag: Pointer;
+    AClass: TADMXPolicyClass): TTreeNode;
+  var
+    SidePolicies, SideAdmin, SideAll: TTreeNode;
+  begin
+    result := fTree.Items.Add(nil, ACaption);
+    result.Data := ARootTag;
+    SidePolicies := fTree.Items.AddChild(result, 'Policies');
+    SideAdmin := fTree.Items.AddChild(SidePolicies,
+      'Administrative Templates');
+    SideAll := fTree.Items.AddChild(SideAdmin, 'All Settings');
+    SideAll.Data := TREE_ALL_SETTINGS;
+    AddCategories(SideAdmin, AClass);
+    SidePolicies.Expand(False);
+    SideAdmin.Expand(False);
+  end;
+
 begin
   fLoading := True;
   try
     fTree.Items.BeginUpdate;
     try
       fTree.Items.Clear;
-      MachineRoot := fTree.Items.Add(nil, 'Computer Configuration');
-      MachineRoot.Data := Pointer(1);
-      AddCategories(MachineRoot, apcMachine);
+      MachineRoot := AddSide('Computer Configuration', TREE_MACHINE_ROOT,
+        apcMachine);
+      UserRoot := AddSide('User Configuration', TREE_USER_ROOT, apcUser);
 
-      UserRoot := fTree.Items.Add(nil, 'User Configuration');
-      UserRoot.Data := Pointer(2);
-      AddCategories(UserRoot, apcUser);
-
-      fTree.AlphaSort;
+      fTree.CustomSort(@CompareGPONodes);
       MachineRoot.Expand(False);
       UserRoot.Expand(False);
       fTree.Selected := MachineRoot;
@@ -541,7 +621,7 @@ begin
   Node := fTree.Selected;
   while Assigned(Node) and Assigned(Node.Parent) do
     Node := Node.Parent;
-  if Assigned(Node) and (Node.Data = Pointer(2)) then
+  if Assigned(Node) and (Node.Data = TREE_USER_ROOT) then
     result := apcUser;
 end;
 
@@ -550,12 +630,20 @@ var
   Category: TADMXCategory;
 begin
   result := '';
-  if Assigned(fTree.Selected) and Assigned(fTree.Selected.Parent) then
-  begin
-    Category := TADMXCategory(fTree.Selected.Data);
-    if Assigned(Category) then
-      result := Category.Name;
-  end;
+  if not Assigned(fTree.Selected) or not Assigned(fTree.Selected.Parent) then
+    Exit;
+
+  // The fixed nodes (root, Policies, Administrative Templates, All Settings)
+  // show every setting of their side.
+  if (fTree.Selected.Data = nil) or
+     (fTree.Selected.Data = TREE_MACHINE_ROOT) or
+     (fTree.Selected.Data = TREE_USER_ROOT) or
+     (fTree.Selected.Data = TREE_ALL_SETTINGS) then
+    Exit;
+
+  Category := TADMXCategory(fTree.Selected.Data);
+  if Assigned(Category) then
+    result := Category.QualifiedName;
 end;
 
 procedure TFrmGPOPolicyEditor.FillPolicyList;
@@ -566,6 +654,7 @@ var
   Side: TADMXPolicyClass;
   CategoryName: RawUtf8;
   State: TADMXPolicyState;
+  Count: Integer;
 
   function PolicyStateText(APolicy: TADMXPolicy): RawUtf8;
   begin
@@ -575,6 +664,7 @@ var
 
 begin
   fLoading := True;
+  Count := 0;
   try
     fPolicyList.Items.BeginUpdate;
     try
@@ -592,11 +682,18 @@ begin
         Item := fPolicyList.Items.Add;
         Item.Caption := string(ADMXPolicyText(Policy));
         Item.SubItems.Add(string(PolicyStateText(Policy)));
+        Item.SubItems.Add('');
         Item.Data := Policy;
+        Inc(Count);
       end;
     finally
       fPolicyList.Items.EndUpdate;
     end;
+
+    if (Count = 0) then
+      fStatusLabel.Caption := 'No settings in the selected node.'
+    else
+      fStatusLabel.Caption := FormatUtf8('% setting(s) shown', [Count]);
   finally
     fLoading := False;
   end;
@@ -606,6 +703,7 @@ procedure TFrmGPOPolicyEditor.TreeChanged(Sender: TObject; Node: TTreeNode);
 begin
   if fLoading then
     Exit;
+  LoadPolicy(nil);
   FillPolicyList;
 end;
 
@@ -620,7 +718,6 @@ end;
 function TFrmGPOPolicyEditor.PolicyState(
   APolicy: TADMXPolicy): TADMXPolicyState;
 var
-  Config: TADMXPolicyConfig;
   Pol: TGPRegPol;
 begin
   result := apsNotConfigured;
@@ -633,13 +730,7 @@ begin
   if not Assigned(Pol) then
     Exit;
 
-  Config := TADMXPolicyConfig.Create;
-  try
-    if fTemplates.LoadPolicyConfig(Pol, APolicy, Config) then
-      result := Config.State;
-  finally
-    FreeAndNil(Config);
-  end;
+  result := fTemplates.PolicyState(Pol, APolicy);
 end;
 
 procedure TFrmGPOPolicyEditor.ClearElements;
@@ -697,17 +788,19 @@ begin
 
   if not Assigned(APolicy) then
   begin
-    fStatusGroup.ItemIndex := 0;
-    fStatusGroup.Enabled := False;
+    fPolicyTitle.Caption := 'Select a setting to edit it.';
+    fStateCombo.ItemIndex := 0;
+    fStateCombo.Enabled := False;
     Exit;
   end;
 
+  fPolicyTitle.Caption := string(ADMXPolicyText(APolicy));
   fCurrentConfig := TADMXPolicyConfig.Create;
   if not fTemplates.LoadPolicyConfig(CurrentPol, APolicy, fCurrentConfig) then
     fCurrentConfig.State := apsNotConfigured;
 
-  fStatusGroup.Enabled := True;
-  fStatusGroup.ItemIndex := Ord(fCurrentConfig.State);
+  fStateCombo.Enabled := True;
+  fStateCombo.ItemIndex := Ord(fCurrentConfig.State);
   fExplain.Lines.Text := string(APolicy.Explain);
 
   Y := 8;
@@ -842,7 +935,7 @@ var
   i: Integer;
   AEnabled: Boolean;
 begin
-  AEnabled := (fStatusGroup.ItemIndex = Ord(apsEnabled));
+  AEnabled := (fStateCombo.ItemIndex = Ord(apsEnabled));
   for i := 0 to High(fElementControls) do
     fElementControls[i].Enabled := AEnabled;
   fScrollBox.Enabled := Assigned(fCurrentPolicy);
@@ -872,7 +965,7 @@ var
   j: Integer;
 begin
   result := TADMXPolicyConfig.Create;
-  result.State := TADMXPolicyState(fStatusGroup.ItemIndex);
+  result.State := TADMXPolicyState(fStateCombo.ItemIndex);
   if not Assigned(fCurrentPolicy) then
     Exit;
 
@@ -921,9 +1014,10 @@ procedure TFrmGPOPolicyEditor.PolicyListResize(Sender: TObject);
 var
   NewWidth: Integer;
 begin
-  if not Assigned(fPolicyList) or (fPolicyList.Columns.Count < 2) then
+  if not Assigned(fPolicyList) or (fPolicyList.Columns.Count < 3) then
     Exit;
-  NewWidth := fPolicyList.ClientWidth - fPolicyList.Columns[1].Width - 4;
+  NewWidth := fPolicyList.ClientWidth - fPolicyList.Columns[1].Width -
+    fPolicyList.Columns[2].Width - 4;
   if (NewWidth < 200) then
     NewWidth := 200;
   fPolicyList.Columns[0].Width := NewWidth;
@@ -991,7 +1085,7 @@ end;
 procedure TFrmGPOPolicyEditor.ReloadClick(Sender: TObject);
 begin
   fPathChanged := True;
-  LoadTemplates;
+  LoadTemplates(True);
 end;
 
 procedure TFrmGPOPolicyEditor.CloseClick(Sender: TObject);

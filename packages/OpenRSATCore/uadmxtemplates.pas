@@ -19,6 +19,8 @@ uses
   Classes,
   Contnrs,
   SysUtils,
+  Generics.Collections,
+  Generics.Defaults,
   DOM,
   XMLRead,
   mormot.core.base,
@@ -105,6 +107,9 @@ type
   TADMXCategory = class
   public
     Name: RawUtf8;
+    /// Namespace-qualified key ("namespace|name") used to resolve references
+    /// between ADMX files (e.g. backup:Backup -> Microsoft.Policies.Backup|Backup).
+    QualifiedName: RawUtf8;
     ParentName: RawUtf8;
     DisplayName: RawUtf8;
     Explain: RawUtf8;
@@ -131,12 +136,24 @@ type
   private
     fPolicies: TObjectList;
     fCategories: TObjectList;
-    fStrings: TStringList;
-    fPresentationLabels: TStringList;
-    fPresentationDefaults: TStringList;
+    fStrings: specialize TDictionary<string, string>;
+    fPresentationLabels: specialize TDictionary<string, string>;
+    fPresentationDefaults: specialize TDictionary<string, string>;
+
+    fPolicyIndex: TStringList;
+    fCategoryIndex: TStringList;
+    fCategoryNameIndex: TStringList;
+    fNamespaceByPrefix: specialize TDictionary<string, string>;
+    fCurrentNamespace: RawUtf8;
+    fLoadedDirectory: RawUtf8;
 
     function ParseAdmxFile(const AFileName: RawUtf8): Boolean;
     function ParseAdmlFile(const AFileName: RawUtf8): Boolean;
+    procedure ParseNamespaces(ANode: TDOMNode);
+    function ResolveCategoryRef(const ARef: RawUtf8): RawUtf8;
+    function QualifyCategoryName(const AName: RawUtf8): RawUtf8;
+    procedure IndexPolicy(APolicy: TADMXPolicy);
+    procedure IndexCategory(ACategory: TADMXCategory);
     procedure ParseCategory(ANode: TDOMNode);
     procedure ParsePolicy(ANode: TDOMNode);
     procedure ParseElements(APolicy: TADMXPolicy; ANode: TDOMNode);
@@ -155,9 +172,14 @@ type
     /// Forget all loaded templates.
     procedure Clear;
 
-    /// Load every *.admx of a directory and every *.adml found in its
-    /// culture subdirectories. Returns False when no policy could be loaded.
-    function LoadDirectory(const ADir: RawUtf8; out AError: RawUtf8): Boolean;
+    /// Load every *.admx of a directory and the *.adml of the best matching
+    /// culture subdirectory. Returns False when no policy could be loaded.
+    /// When AForce is False and ADir is already loaded, this is a no-op.
+    function LoadDirectory(const ADir: RawUtf8; out AError: RawUtf8;
+      AForce: Boolean = False): Boolean;
+
+    /// Directory of the templates currently loaded ('' when empty).
+    property LoadedDirectory: RawUtf8 read fLoadedDirectory;
 
     function FindPolicy(const AName: RawUtf8): TADMXPolicy;
     function FindCategory(const AName: RawUtf8): TADMXCategory;
@@ -170,6 +192,9 @@ type
     /// Registry.pol. Returns False when the policy has no registry key.
     function LoadPolicyConfig(APol: TGPRegPol; APolicy: TADMXPolicy;
       AConfig: TADMXPolicyConfig): Boolean;
+
+    /// Return only the state of a policy (cheaper than LoadPolicyConfig).
+    function PolicyState(APol: TGPRegPol; APolicy: TADMXPolicy): TADMXPolicyState;
 
     /// Write a policy state and its element values into a Registry.pol.
     /// When a setting is removed, the **del. / **delvals. directives are
@@ -338,6 +363,85 @@ begin
   result := Value;
 end;
 
+/// Choose the culture subdirectory that best matches the current locale.
+/// Only one culture is parsed: ADMX stores one ADML per language, and loading
+/// all of them (a Windows Central Store can have thousands) is very slow.
+function SelectCultureDirectory(const ADir, APreferred: RawUtf8): RawUtf8;
+var
+  SearchRec: TSearchRec;
+  Names, LowerNames: TStringList;
+  i, Index: Integer;
+  LowerPreferred, BaseLanguage: string;
+
+  function PathOf(AIndex: Integer): RawUtf8;
+  begin
+    result := IncludeTrailingPathDelimiter(ADir) +
+      RawUtf8(Names[AIndex]);
+  end;
+
+  function FindName(const AName: string): Integer;
+  begin
+    if (AName = '') then
+      Exit(-1);
+    result := LowerNames.IndexOf(AName);
+  end;
+
+begin
+  result := '';
+  if not DirectoryExists(string(ADir)) then
+    Exit;
+
+  Names := TStringList.Create;
+  LowerNames := TStringList.Create;
+  try
+    if (FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', faDirectory,
+      SearchRec) = 0) then
+    try
+      repeat
+        if (SearchRec.Name = '.') or (SearchRec.Name = '..') then
+          Continue;
+        if ((SearchRec.Attr and faDirectory) <> 0) then
+        begin
+          Names.Add(SearchRec.Name);
+          LowerNames.Add(LowerCase(SearchRec.Name));
+        end;
+      until (FindNext(SearchRec) <> 0);
+    finally
+      FindClose(SearchRec);
+    end;
+
+    LowerPreferred := LowerCase(string(APreferred));
+    // 1. Exact locale, e.g. pt-BR.
+    Index := FindName(LowerPreferred);
+    if (Index >= 0) then
+      Exit(PathOf(Index));
+
+    // 2. Language only, e.g. pt when the preferred locale is pt-BR.
+    BaseLanguage := LowerPreferred;
+    i := Pos('-', BaseLanguage);
+    if (i > 0) then
+      BaseLanguage := Copy(BaseLanguage, 1, i - 1);
+    Index := FindName(BaseLanguage);
+    if (Index >= 0) then
+      Exit(PathOf(Index));
+
+    // 3. English, the usual fallback for ADMX templates.
+    Index := FindName('en-us');
+    if (Index >= 0) then
+      Exit(PathOf(Index));
+    for i := 0 to LowerNames.Count - 1 do
+      if (Copy(LowerNames[i], 1, 3) = 'en-') then
+        Exit(PathOf(i));
+
+    // 4. Any available culture, so the editor is never left without labels.
+    if (LowerNames.Count > 0) then
+      result := PathOf(0);
+  finally
+    FreeAndNil(LowerNames);
+    FreeAndNil(Names);
+  end;
+end;
+
 { TADMXElement }
 
 destructor TADMXElement.Destroy;
@@ -391,16 +495,30 @@ constructor TADMXTemplates.Create;
 begin
   fPolicies := TObjectList.Create(True);
   fCategories := TObjectList.Create(True);
-  fStrings := TStringList.Create;
-  fStrings.NameValueSeparator := '=';
-  fPresentationLabels := TStringList.Create;
-  fPresentationLabels.NameValueSeparator := '=';
-  fPresentationDefaults := TStringList.Create;
-  fPresentationDefaults.NameValueSeparator := '=';
+  fStrings := specialize TDictionary<string, string>.Create;
+  fPresentationLabels := specialize TDictionary<string, string>.Create;
+  fPresentationDefaults := specialize TDictionary<string, string>.Create;
+  fPolicyIndex := TStringList.Create;
+  fPolicyIndex.Sorted := True;
+  fPolicyIndex.CaseSensitive := False;
+  fPolicyIndex.Duplicates := dupIgnore;
+  fCategoryIndex := TStringList.Create;
+  fCategoryIndex.Sorted := True;
+  fCategoryIndex.CaseSensitive := False;
+  fCategoryIndex.Duplicates := dupIgnore;
+  fCategoryNameIndex := TStringList.Create;
+  fCategoryNameIndex.Sorted := True;
+  fCategoryNameIndex.CaseSensitive := False;
+  fCategoryNameIndex.Duplicates := dupIgnore;
+  fNamespaceByPrefix := specialize TDictionary<string, string>.Create;
 end;
 
 destructor TADMXTemplates.Destroy;
 begin
+  FreeAndNil(fNamespaceByPrefix);
+  FreeAndNil(fCategoryNameIndex);
+  FreeAndNil(fCategoryIndex);
+  FreeAndNil(fPolicyIndex);
   FreeAndNil(fPresentationDefaults);
   FreeAndNil(fPresentationLabels);
   FreeAndNil(fStrings);
@@ -416,19 +534,48 @@ begin
   fStrings.Clear;
   fPresentationLabels.Clear;
   fPresentationDefaults.Clear;
+  fPolicyIndex.Clear;
+  fCategoryIndex.Clear;
+  fCategoryNameIndex.Clear;
+  fNamespaceByPrefix.Clear;
+  fCurrentNamespace := '';
+  fLoadedDirectory := '';
+end;
+
+procedure TADMXTemplates.IndexPolicy(APolicy: TADMXPolicy);
+begin
+  if Assigned(APolicy) and (APolicy.Name <> '') then
+    fPolicyIndex.AddObject(string(APolicy.Name), APolicy);
+end;
+
+procedure TADMXTemplates.IndexCategory(ACategory: TADMXCategory);
+begin
+  if not Assigned(ACategory) or (ACategory.Name = '') then
+    Exit;
+  if (ACategory.QualifiedName <> '') then
+    fCategoryIndex.AddObject(string(ACategory.QualifiedName), ACategory);
+  fCategoryNameIndex.AddObject(string(ACategory.Name), ACategory);
 end;
 
 function TADMXTemplates.LoadDirectory(const ADir: RawUtf8;
-  out AError: RawUtf8): Boolean;
+  out AError: RawUtf8; AForce: Boolean): Boolean;
 var
   Files: TStringList;
-  Culture, FileName: string;
+  CultureDirectory: string;
   i: Integer;
   Errors: string;
 begin
-  Clear;
   AError := '';
   Errors := '';
+
+  // Reuse the templates already in memory when the same folder is opened
+  // again (e.g. the editor is reopened from the GPO module).
+  if not AForce and (fLoadedDirectory <> '') and
+     SameFileName(ExcludeTrailingPathDelimiter(string(ADir)),
+       ExcludeTrailingPathDelimiter(string(fLoadedDirectory))) then
+    Exit(fPolicies.Count > 0);
+
+  Clear;
 
   if not DirectoryExists(string(ADir)) then
   begin
@@ -436,6 +583,8 @@ begin
     Exit(False);
   end;
 
+  // Fill the resource dictionaries from the ADML files. They are hash maps,
+  // so the thousands of $(string.*) references are resolved in O(1).
   Files := TStringList.Create;
   try
     CollectFiles(ADir, '*.admx', 0, Files);
@@ -451,25 +600,90 @@ begin
       Exit(False);
     end;
 
-    // Load every ADML, but load the preferred culture last so that it wins.
+    // ADML files are stored per culture. Parsing every culture is both
+    // useless (only one language is displayed) and very slow, so load the
+    // best match for the current locale only.
+    CultureDirectory := string(SelectCultureDirectory(ADir, PreferredCulture));
     Files.Clear;
-    CollectFiles(ADir, '*.adml', 2, Files);
-    Culture := string(PreferredCulture);
-    if (Culture <> '') then
-      for i := 0 to Files.Count - 1 do
-        if Pos(PathDelim + Culture + PathDelim, Files[i]) > 0 then
-        begin
-          Files.Move(i, Files.Count - 1);
-          Break;
-        end;
+    if (CultureDirectory <> '') then
+      CollectFiles(RawUtf8(CultureDirectory), '*.adml', 0, Files)
+    else
+      // Some template packs keep the ADML next to the ADMX.
+      CollectFiles(ADir, '*.adml', 0, Files);
+
     for i := 0 to Files.Count - 1 do
       ParseAdmlFile(RawUtf8(Files[i]));
 
     ResolveAll;
+    fLoadedDirectory := ADir;
     result := True;
   finally
     FreeAndNil(Files);
   end;
+end;
+
+procedure TADMXTemplates.ParseNamespaces(ANode: TDOMNode);
+var
+  Node, Target: TDOMNode;
+  Prefix, Namespace: RawUtf8;
+begin
+  Target := FindChild(ANode, 'target');
+  if Assigned(Target) then
+  begin
+    Namespace := AttributeText(Target, 'namespace');
+    Prefix := AttributeText(Target, 'prefix');
+    fCurrentNamespace := Namespace;
+    if (Prefix <> '') and (Namespace <> '') then
+      fNamespaceByPrefix.AddOrSetValue(string(Prefix), string(Namespace));
+  end;
+
+  Node := ANode.FirstChild;
+  while Assigned(Node) do
+  begin
+    if (Node.NodeType = ELEMENT_NODE) and
+       SameText(LocalNameOf(Node.NodeName), 'using') then
+    begin
+      Prefix := AttributeText(Node, 'prefix');
+      Namespace := AttributeText(Node, 'namespace');
+      if (Prefix <> '') and (Namespace <> '') then
+        fNamespaceByPrefix.AddOrSetValue(string(Prefix), string(Namespace));
+    end;
+    Node := Node.NextSibling;
+  end;
+end;
+
+function TADMXTemplates.ResolveCategoryRef(const ARef: RawUtf8): RawUtf8;
+var
+  Sep: Integer;
+  Prefix, Namespace: RawUtf8;
+  Found: string;
+begin
+  result := ARef;
+  if (ARef = '') then
+    Exit;
+
+  Sep := Pos(':', ARef);
+  if (Sep > 0) then
+  begin
+    Prefix := Copy(ARef, 1, Sep - 1);
+    if fNamespaceByPrefix.TryGetValue(string(Prefix), Found) then
+    begin
+      Namespace := RawUtf8(Found);
+      result := Namespace + '|' + Copy(ARef, Sep + 1, MaxInt);
+    end;
+    Exit;
+  end;
+
+  if (fCurrentNamespace <> '') then
+    result := fCurrentNamespace + '|' + ARef;
+end;
+
+function TADMXTemplates.QualifyCategoryName(const AName: RawUtf8): RawUtf8;
+begin
+  if (fCurrentNamespace <> '') then
+    result := fCurrentNamespace + '|' + AName
+  else
+    result := AName;
 end;
 
 function TADMXTemplates.ParseAdmxFile(const AFileName: RawUtf8): Boolean;
@@ -491,12 +705,15 @@ begin
     if not Assigned(Root) then
       Exit;
 
+    fCurrentNamespace := '';
     Node := Root.FirstChild;
     while Assigned(Node) do
     begin
       if (Node.NodeType = ELEMENT_NODE) then
       begin
-        if SameText(LocalNameOf(Node.NodeName), 'categories') then
+        if SameText(LocalNameOf(Node.NodeName), 'policyNamespaces') then
+          ParseNamespaces(Node)
+        else if SameText(LocalNameOf(Node.NodeName), 'categories') then
           ParseCategory(Node)
         else if SameText(LocalNameOf(Node.NodeName), 'policies') then
           ParsePolicy(Node);
@@ -512,8 +729,8 @@ end;
 function TADMXTemplates.ParseAdmlFile(const AFileName: RawUtf8): Boolean;
 var
   Doc: TXMLDocument;
-  Root, Resources, Table, Node, Item: TDOMNode;
-  ID, LabelText, DefaultValue: RawUtf8;
+  Root, Resources, Table, Node, Item, LabelNode: TDOMNode;
+  ID, ElementID, LabelText, DefaultValue: RawUtf8;
 begin
   result := False;
   Doc := nil;
@@ -540,7 +757,8 @@ begin
         begin
           ID := AttributeText(Node, 'id');
           if (ID <> '') then
-            fStrings.Values[string(ID)] := string(TrimUtf8(NodeText(Node)));
+            fStrings.AddOrSetValue(string(ID),
+              string(TrimUtf8(NodeText(Node))));
         end;
         Node := Node.NextSibling;
       end;
@@ -561,14 +779,32 @@ begin
           begin
             if (Item.NodeType = ELEMENT_NODE) then
             begin
-              LabelText := AttributeText(Item, 'label');
+              // Modern ADML uses refId + a nested <label> (or the element
+              // text); older templates use id + label="" attributes.
+              ElementID := AttributeText(Item, 'refId');
+              if (ElementID = '') then
+                ElementID := AttributeText(Item, 'id');
+
               DefaultValue := AttributeText(Item, 'defaultValue');
-              if (LabelText <> '') then
-                fPresentationLabels.Values[string(ID + '/' +
-                  AttributeText(Item, 'id'))] := string(LabelText);
-              if (DefaultValue <> '') then
-                fPresentationDefaults.Values[string(ID + '/' +
-                  AttributeText(Item, 'id'))] := string(DefaultValue);
+              LabelText := AttributeText(Item, 'label');
+              if (LabelText = '') then
+              begin
+                LabelNode := FindChild(Item, 'label');
+                if Assigned(LabelNode) then
+                  LabelText := TrimUtf8(NodeText(LabelNode))
+                else
+                  LabelText := TrimUtf8(NodeText(Item));
+              end;
+
+              if (ElementID <> '') then
+              begin
+                if (LabelText <> '') then
+                  fPresentationLabels.AddOrSetValue(string(ID + '/' + ElementID),
+                    string(LabelText));
+                if (DefaultValue <> '') then
+                  fPresentationDefaults.AddOrSetValue(
+                    string(ID + '/' + ElementID), string(DefaultValue));
+              end;
             end;
             Item := Item.NextSibling;
           end;
@@ -596,13 +832,17 @@ begin
     begin
       Category := TADMXCategory.Create;
       Category.Name := AttributeText(Node, 'name');
+      Category.QualifiedName := QualifyCategoryName(Category.Name);
       Category.DisplayName := AttributeText(Node, 'displayName');
       Category.Explain := AttributeText(Node, 'explain');
       ParentNode := FindChild(Node, 'parentCategory');
       if Assigned(ParentNode) then
-        Category.ParentName := AttributeText(ParentNode, 'ref');
+        Category.ParentName := ResolveCategoryRef(AttributeText(ParentNode, 'ref'));
       if (Category.Name <> '') then
-        fCategories.Add(Category)
+      begin
+        fCategories.Add(Category);
+        IndexCategory(Category);
+      end
       else
         Category.Free;
     end;
@@ -835,7 +1075,7 @@ begin
       if (Child.NodeType = ELEMENT_NODE) then
       begin
         if SameText(LocalNameOf(Child.NodeName), 'parentCategory') then
-          Policy.ParentCategory := AttributeText(Child, 'ref')
+          Policy.ParentCategory := ResolveCategoryRef(AttributeText(Child, 'ref'))
         else if SameText(LocalNameOf(Child.NodeName), 'enabledValue') then
           ParseValueContainer(Child, Policy.ValueName, Policy.EnabledValues)
         else if SameText(LocalNameOf(Child.NodeName), 'disabledValue') then
@@ -851,7 +1091,10 @@ begin
     end;
 
     if (Policy.Name <> '') then
-      fPolicies.Add(Policy)
+    begin
+      fPolicies.Add(Policy);
+      IndexPolicy(Policy);
+    end
     else
       Policy.Free;
 
@@ -863,6 +1106,7 @@ function TADMXTemplates.ResolveText(const AValue: RawUtf8): RawUtf8;
 var
   StartPos, EndPos: Integer;
   Key, Replacement: RawUtf8;
+  Found: string;
 begin
   result := AValue;
   StartPos := Pos('$(string.', result);
@@ -872,8 +1116,9 @@ begin
     if (EndPos = 0) then
       Break;
     Key := Copy(result, StartPos + 9, EndPos - StartPos - 9);
-    Replacement := RawUtf8(fStrings.Values[string(Key)]);
-    if (Replacement = '') then
+    if fStrings.TryGetValue(string(Key), Found) then
+      Replacement := RawUtf8(Found)
+    else
       Replacement := Key;
     result := Copy(result, 1, StartPos - 1) + Replacement +
       Copy(result, EndPos + 1, MaxInt);
@@ -883,16 +1128,24 @@ end;
 
 function TADMXTemplates.PresentationLabel(const APresentationID,
   AElementID: RawUtf8): RawUtf8;
+var
+  Found: string;
 begin
-  result := RawUtf8(fPresentationLabels.Values[
-    string(APresentationID + '/' + AElementID)]);
+  result := '';
+  if fPresentationLabels.TryGetValue(string(APresentationID + '/' + AElementID),
+    Found) then
+    result := RawUtf8(Found);
 end;
 
 function TADMXTemplates.PresentationDefault(const APresentationID,
   AElementID: RawUtf8): RawUtf8;
+var
+  Found: string;
 begin
-  result := RawUtf8(fPresentationDefaults.Values[
-    string(APresentationID + '/' + AElementID)]);
+  result := '';
+  if fPresentationDefaults.TryGetValue(
+    string(APresentationID + '/' + AElementID), Found) then
+    result := RawUtf8(Found);
 end;
 
 procedure TADMXTemplates.ResolveAll;
@@ -934,22 +1187,34 @@ end;
 
 function TADMXTemplates.FindPolicy(const AName: RawUtf8): TADMXPolicy;
 var
-  i: Integer;
+  Index: Integer;
 begin
   result := nil;
-  for i := 0 to fPolicies.Count - 1 do
-    if SameText(TADMXPolicy(fPolicies[i]).Name, AName) then
-      Exit(TADMXPolicy(fPolicies[i]));
+  Index := fPolicyIndex.IndexOf(string(AName));
+  if (Index >= 0) then
+    result := TADMXPolicy(fPolicyIndex.Objects[Index]);
 end;
 
 function TADMXTemplates.FindCategory(const AName: RawUtf8): TADMXCategory;
 var
-  i: Integer;
+  Index: Integer;
 begin
   result := nil;
-  for i := 0 to fCategories.Count - 1 do
-    if SameText(TADMXCategory(fCategories[i]).Name, AName) then
-      Exit(TADMXCategory(fCategories[i]));
+  if (AName = '') then
+    Exit;
+
+  // Qualified references ("namespace|name") use the namespace index. Plain
+  // names are kept for callers/tests that only know the local category name.
+  if (Pos('|', AName) > 0) then
+    Index := fCategoryIndex.IndexOf(string(AName))
+  else
+    Index := fCategoryNameIndex.IndexOf(string(AName));
+
+  if (Index >= 0) then
+    if (Pos('|', AName) > 0) then
+      result := TADMXCategory(fCategoryIndex.Objects[Index])
+    else
+      result := TADMXCategory(fCategoryNameIndex.Objects[Index]);
 end;
 
 function TADMXTemplates.PolicyCount: Integer;
@@ -1300,6 +1565,48 @@ begin
   result := Assigned(AKey.GetValue(AElement.ValueName));
 end;
 
+function TADMXTemplates.PolicyState(APol: TGPRegPol;
+  APolicy: TADMXPolicy): TADMXPolicyState;
+var
+  AKey: TGPRegPolKey;
+  i: Integer;
+  Value: TGPRegPolValue;
+begin
+  result := apsNotConfigured;
+  if not Assigned(APol) or not Assigned(APolicy) then
+    Exit;
+
+  if (APolicy.Key = '') then
+    Exit;
+
+  AKey := APol.FindKey(APolicy.Key);
+  if not Assigned(AKey) then
+    Exit;
+
+  if AllValuesMatch(AKey, APolicy.EnabledValues) then
+    result := apsEnabled
+  else if AllValuesMatch(AKey, APolicy.DisabledValues) then
+    result := apsDisabled
+  else
+  begin
+    // Policies without enabled/disabled values: look at valueName/elements.
+    if (APolicy.ValueName <> '') then
+    begin
+      Value := AKey.GetValue(APolicy.ValueName);
+      if Assigned(Value) and (Value.ValueType = REG_DWORD) and
+         (Value.AsDWord <> 0) then
+        result := apsEnabled;
+    end
+    else
+      for i := 0 to High(APolicy.Elements) do
+        if ElementHasValue(AKey, APolicy.Elements[i]) then
+        begin
+          result := apsEnabled;
+          Break;
+        end;
+  end;
+end;
+
 function TADMXTemplates.LoadPolicyConfig(APol: TGPRegPol;
   APolicy: TADMXPolicy; AConfig: TADMXPolicyConfig): Boolean;
 var
@@ -1316,7 +1623,7 @@ begin
     Exit;
 
   AConfig.Values.Clear;
-  AConfig.State := apsNotConfigured;
+  AConfig.State := PolicyState(APol, APolicy);
 
   if (APolicy.Key = '') then
   begin
@@ -1329,29 +1636,6 @@ begin
   begin
     result := True;
     Exit;
-  end;
-
-  if AllValuesMatch(AKey, APolicy.EnabledValues) then
-    AConfig.State := apsEnabled
-  else if AllValuesMatch(AKey, APolicy.DisabledValues) then
-    AConfig.State := apsDisabled
-  else
-  begin
-    // Policies without enabled/disabled values: look at valueName/elements.
-    if (APolicy.ValueName <> '') then
-    begin
-      Value := AKey.GetValue(APolicy.ValueName);
-      if Assigned(Value) and (Value.ValueType = REG_DWORD) and
-         (Value.AsDWord <> 0) then
-        AConfig.State := apsEnabled;
-    end
-    else
-      for i := 0 to High(APolicy.Elements) do
-        if ElementHasValue(AKey, APolicy.Elements[i]) then
-        begin
-          AConfig.State := apsEnabled;
-          Break;
-        end;
   end;
 
   for i := 0 to High(APolicy.Elements) do
