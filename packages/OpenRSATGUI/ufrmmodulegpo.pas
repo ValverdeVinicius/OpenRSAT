@@ -175,12 +175,19 @@ type
     fRegPolMachine: TGPRegPol;
     fRegPolUserDirty: Boolean;
     fRegPolMachineDirty: Boolean;
+    // The policy editor loader reads the Registry.pol files in a background
+    // thread; do not free them under its feet if the LDAP connection drops.
+    fPolicyEditorOpen: Boolean;
 
     function GetLdapClient: TRsatLdapClient;
 
     function GetFocusedGPO: TGPO;
     function GetRegistrySourceIndex: Integer;
     procedure EnsureRegistryPols(AGPO: TGPO);
+    function PreparePolicyEditor(AGPO: TGPO;
+      const ARequestedPath: RawUtf8;
+      out AMachinePol, AUserPol: TGPRegPol;
+      out APath, AError: RawUtf8): Boolean;
     function GetCurrentRegPol: TGPRegPol;
     function GetCurrentRegPolDirty: Boolean;
     procedure SetCurrentRegPolDirty(AValue: Boolean);
@@ -601,96 +608,141 @@ begin
     Assigned(GetFocusedGPO);
 end;
 
+function TFrmModuleGPO.PreparePolicyEditor(AGPO: TGPO;
+  const ARequestedPath: RawUtf8;
+  out AMachinePol, AUserPol: TGPRegPol;
+  out APath, AError: RawUtf8): Boolean;
+var
+  FetchDirectory, CachedPath: RawUtf8;
+begin
+  result := False;
+  AMachinePol := nil;
+  AUserPol := nil;
+  APath := '';
+  AError := '';
+
+  if not Assigned(AGPO) then
+  begin
+    AError := 'No GPO selected.';
+    Exit;
+  end;
+
+  // This is called from the editor loader thread: reading GPT.INI and the
+  // Registry.pol files can involve SMB/WNet calls and must not block the UI.
+  EnsureRegistryPols(AGPO);
+  AMachinePol := fRegPolMachine;
+  AUserPol := fRegPolUser;
+
+  APath := ARequestedPath;
+
+  // 1. Use the requested folder when it really contains ADMX.
+  // 2. Reuse the templates already parsed in this session.
+  // 3. Otherwise use the explicitly configured folder.
+  // 4. Otherwise reuse the Central Store copy from a previous run.
+  // 5. Otherwise download the authoritative Central Store from the SYSVOL.
+  // 6. Otherwise fall back to a local PolicyDefinitions folder.
+  if not ADMXPathHasTemplates(APath) and Assigned(fADMXTemplates) and
+     (fADMXTemplates.LoadedDirectory <> '') and
+     ADMXPathHasTemplates(fADMXTemplates.LoadedDirectory) then
+    APath := fADMXTemplates.LoadedDirectory;
+
+  if not ADMXPathHasTemplates(APath) and
+     (fModule.GPOOption.ADMXPath <> '') and
+     ADMXPathHasTemplates(fModule.GPOOption.ADMXPath) then
+    APath := fModule.GPOOption.ADMXPath;
+
+  if not ADMXPathHasTemplates(APath) then
+  begin
+    FetchDirectory := IncludeTrailingPathDelimiter(GetUserDir) +
+      '.local/share/OpenRSAT';
+    CachedPath := IncludeTrailingPathDelimiter(FetchDirectory) +
+      'PolicyDefinitions';
+    if ADMXPathHasTemplates(CachedPath) then
+      APath := CachedPath
+    else if fGPT.FetchPolicyDefinitions(FetchDirectory, CachedPath) then
+      APath := CachedPath;
+  end;
+
+  if not ADMXPathHasTemplates(APath) then
+  begin
+    CachedPath := DefaultADMXPath;
+    if (CachedPath <> '') then
+      APath := CachedPath;
+  end;
+
+  if (APath <> '') and not ADMXPathHasTemplates(APath) then
+    AError := FormatUtf8('No ADMX file found in "%".', [APath])
+  else if (APath = '') and (fGPT.LastError <> '') then
+    AError := fGPT.LastError;
+
+  // True even when APath is empty: the editor still opens and asks the user
+  // to choose a PolicyDefinitions folder.
+  result := True;
+end;
+
 procedure TFrmModuleGPO.Action_PolicyEditorExecute(Sender: TObject);
 var
-  GPO: TGPO;
+  GPO, EditorGPO: TGPO;
   Editor: TFrmGPOPolicyEditor;
-  Directory, FetchDirectory, FetchedPath: RawUtf8;
+  Directory: RawUtf8;
 begin
   GPO := GetFocusedGPO;
   if not Assigned(GPO) then
     Exit;
 
-  EnsureRegistryPols(GPO);
-
   Directory := fModule.GPOOption.ADMXPath;
-
-  // Reuse the templates already loaded in this session: reopening the editor
-  // should not parse the ADMX/ADML files again.
-  if not ADMXPathHasTemplates(Directory) and Assigned(fADMXTemplates) and
-     (fADMXTemplates.LoadedDirectory <> '') and
-     ADMXPathHasTemplates(fADMXTemplates.LoadedDirectory) then
-    Directory := fADMXTemplates.LoadedDirectory;
-
-  // 1. Use the explicitly configured folder when it really contains ADMX.
-  // 2. Otherwise download the authoritative Central Store from the SYSVOL
-  //    (cached under ~/.local/share/OpenRSAT/PolicyDefinitions).
-  // 3. Otherwise fall back to a local PolicyDefinitions folder.
-  // 4. Otherwise let the editor open with a prompt to choose a folder.
-  if not ADMXPathHasTemplates(Directory) then
-  begin
-    FetchDirectory := IncludeTrailingPathDelimiter(GetUserDir) +
-      '.local/share/OpenRSAT';
-    Screen.Cursor := crHourGlass;
-    try
-      if fGPT.FetchPolicyDefinitions(FetchDirectory, FetchedPath) then
-        Directory := FetchedPath;
-    finally
-      Screen.Cursor := crDefault;
-    end;
-  end;
-
-  if not ADMXPathHasTemplates(Directory) then
-  begin
-    FetchedPath := DefaultADMXPath;
-    if (FetchedPath <> '') then
-      Directory := FetchedPath;
-  end;
-
-  // Remember the folder actually used (including the local Central Store
-  // cache) so the next open does not download and parse the templates again.
-  if ADMXPathHasTemplates(Directory) and
-     (Directory <> fModule.GPOOption.ADMXPath) and
-     (Pos(IncludeTrailingPathDelimiter(GetTempDir), Directory) <> 1) then
-  begin
-    fModule.GPOOption.ADMXPath := Directory;
-    fModule.GPOOption.Save;
-  end;
 
   if not Assigned(fADMXTemplates) then
     fADMXTemplates := TADMXTemplates.Create;
 
-  Editor := TFrmGPOPolicyEditor.Create(Self, fADMXTemplates,
-    fRegPolMachine, fRegPolUser, Directory);
+  // The worker thread must not keep a pointer to an object of fGPOs: an LDAP
+  // disconnect can call ClearList while the editor is loading.
+  EditorGPO := TGPO.Create(GPO.Attributes);
+
+  fPolicyEditorOpen := True;
   try
-    Editor.ShowModal;
+    // The editor opens immediately. Its loader thread loads the Registry.pol
+    // files, resolves/fetches the Central Store and parses the ADMX/ADML
+    // templates without blocking the application.
+    Editor := TFrmGPOPolicyEditor.Create(Self, fADMXTemplates, nil, nil,
+      Directory, @PreparePolicyEditor, EditorGPO);
+    try
+      Editor.ShowModal;
 
-    // Never persist the temporary Central Store copy as the user setting,
-    // and only remember a folder that really contains ADMX files.
-    if Editor.TemplatesPathChanged and
-       ADMXPathHasTemplates(Editor.TemplatesPath) and
-       (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
-       (Pos(IncludeTrailingPathDelimiter(GetTempDir),
-         Editor.TemplatesPath) <> 1) then
-    begin
-      fModule.GPOOption.ADMXPath := Editor.TemplatesPath;
-      fModule.GPOOption.Save;
-    end;
+      // Remember the folder actually used (configured, session cache or the
+      // local Central Store cache), but never a temporary directory.
+      if ADMXPathHasTemplates(Editor.TemplatesPath) and
+         (Editor.TemplatesPath <> fModule.GPOOption.ADMXPath) and
+         (Pos(IncludeTrailingPathDelimiter(GetTempDir),
+           Editor.TemplatesPath) <> 1) then
+      begin
+        fModule.GPOOption.ADMXPath := Editor.TemplatesPath;
+        fModule.GPOOption.Save;
+      end;
 
-    if Editor.MachineModified then
-      fRegPolMachineDirty := True;
-    if Editor.UserModified then
-      fRegPolUserDirty := True;
+      if Editor.MachineModified then
+        fRegPolMachineDirty := True;
+      if Editor.UserModified then
+        fRegPolUserDirty := True;
 
-    if fRegPolMachineDirty or fRegPolUserDirty then
-    begin
-      // The GPT.INI version must follow the Registry.pol version, otherwise
-      // the clients keep using their cached copy.
-      CheckBox_UpdateGptIni.Checked := True;
-      SaveChanges;
+      if fRegPolMachineDirty or fRegPolUserDirty then
+      begin
+        // The GPT.INI version must follow the Registry.pol version, otherwise
+        // the clients keep using their cached copy.
+        CheckBox_UpdateGptIni.Checked := True;
+        SaveChanges;
+      end;
+    finally
+      Editor.Free;
     end;
   finally
-    Editor.Free;
+    fPolicyEditorOpen := False;
+    if not Assigned(LdapClient) or not LdapClient.Connected then
+    begin
+      FreeAndNil(fRegPolUser);
+      FreeAndNil(fRegPolMachine);
+    end;
+    EditorGPO.Free;
   end;
 end;
 
@@ -1890,8 +1942,12 @@ procedure TFrmModuleGPO.LdapCloseEvent(Sender: TObject);
 begin
   ClearList;
   ClearStaging;
-  FreeAndNil(fRegPolUser);
-  FreeAndNil(fRegPolMachine);
+  // The policy editor loader may still be reading these objects.
+  if not fPolicyEditorOpen then
+  begin
+    FreeAndNil(fRegPolUser);
+    FreeAndNil(fRegPolMachine);
+  end;
   TisGrid_GPOList.Clear;
   UpdateSummary(nil);
   UpdateAttributes(nil);

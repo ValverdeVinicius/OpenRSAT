@@ -27,6 +27,41 @@ uses
   ugpregpol;
 
 type
+  /// Called from a background thread to load the Registry.pol files and to
+  /// resolve the folder that contains the ADMX/ADML templates.
+  /// Implementations must not touch the UI.
+  TGPOPolicyEditorLoadEvent = function(AGPO: TGPO;
+    const ARequestedPath: RawUtf8;
+    out AMachinePol, AUserPol: TGPRegPol;
+    out APath, AError: RawUtf8): Boolean of object;
+
+  /// Loads the Registry.pol files and parses the ADMX/ADML templates in the
+  /// background. It never touches the UI: the form polls Finished and applies
+  /// the result on the main thread.
+  TGPOPolicyEditorLoader = class(TThread)
+  private
+    fTemplates: TADMXTemplates;
+    fLoadEvent: TGPOPolicyEditorLoadEvent;
+    fGPO: TGPO;
+    fRequestedPath: RawUtf8;
+    fForce: Boolean;
+    fPath: RawUtf8;
+    fError: RawUtf8;
+    fMachinePol: TGPRegPol;
+    fUserPol: TGPRegPol;
+    fSuccess: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(ATemplates: TADMXTemplates;
+      ALoadEvent: TGPOPolicyEditorLoadEvent; AGPO: TGPO;
+      const ARequestedPath: RawUtf8; AForce: Boolean);
+    property Path: RawUtf8 read fPath;
+    property Error: RawUtf8 read fError;
+    property MachinePol: TGPRegPol read fMachinePol;
+    property UserPol: TGPRegPol read fUserPol;
+    property Success: Boolean read fSuccess;
+  end;
 
   { TFrmGPOPolicyEditor }
 
@@ -68,6 +103,11 @@ type
     fStatusLabel: TLabel;
     fLoading: Boolean;
 
+    fLoadEvent: TGPOPolicyEditorLoadEvent;
+    fLoadGPO: TGPO;
+    fLoadThread: TGPOPolicyEditorLoader;
+    fLoadTimer: TTimer;
+
     procedure BuildControls;
     procedure BuildTree;
     procedure AddCategories(ARoot: TTreeNode; AClass: TADMXPolicyClass);
@@ -89,12 +129,18 @@ type
     function SelectedClass: TADMXPolicyClass;
     function SelectedCategory: RawUtf8;
     procedure LoadTemplates(AForce: Boolean = False);
+    procedure LoadTemplatesSync(AForce: Boolean);
+    procedure LoadTimerTick(Sender: TObject);
+    procedure FinishTemplateLoad;
+    procedure SetBusy(AValue: Boolean);
     procedure UpdateSummary;
     function CompareGPONodes(Node1, Node2: TTreeNode): Integer;
   public
     constructor Create(AOwner: TComponent; ATemplates: TADMXTemplates;
       AMachinePol, AUserPol: TGPRegPol;
-      const AInitialPath: RawUtf8 = ''); reintroduce;
+      const AInitialPath: RawUtf8 = '';
+      ALoadEvent: TGPOPolicyEditorLoadEvent = nil;
+      AGPO: TGPO = nil); reintroduce;
     destructor Destroy; override;
 
     property MachineModified: Boolean read fMachineModified;
@@ -117,6 +163,93 @@ const
   TREE_MACHINE_ROOT = Pointer(-1);
   TREE_USER_ROOT = Pointer(-2);
   TREE_ALL_SETTINGS = Pointer(-3);
+
+constructor TGPOPolicyEditorLoader.Create(ATemplates: TADMXTemplates;
+  ALoadEvent: TGPOPolicyEditorLoadEvent; AGPO: TGPO;
+  const ARequestedPath: RawUtf8; AForce: Boolean);
+begin
+  inherited Create(True);
+
+  FreeOnTerminate := False;
+  fTemplates := ATemplates;
+  fLoadEvent := ALoadEvent;
+  fGPO := AGPO;
+  fRequestedPath := ARequestedPath;
+  fForce := AForce;
+  fPath := '';
+  fError := '';
+  fMachinePol := nil;
+  fUserPol := nil;
+  fSuccess := False;
+end;
+
+procedure TGPOPolicyEditorLoader.Execute;
+var
+  LoadError, LoadPath: RawUtf8;
+  LoadMachinePol, LoadUserPol: TGPRegPol;
+begin
+  try
+    try
+      if Terminated then
+        Exit;
+
+      if not Assigned(fTemplates) then
+      begin
+        fError := 'No templates object.';
+        Exit;
+      end;
+
+      if not Assigned(fLoadEvent) then
+      begin
+        fError := 'No policy editor loader configured.';
+        Exit;
+      end;
+
+      LoadMachinePol := nil;
+      LoadUserPol := nil;
+      LoadPath := '';
+      LoadError := '';
+      if not fLoadEvent(fGPO, fRequestedPath, LoadMachinePol, LoadUserPol,
+        LoadPath, LoadError) then
+      begin
+        fError := LoadError;
+        Exit;
+      end;
+
+      fMachinePol := LoadMachinePol;
+      fUserPol := LoadUserPol;
+      fPath := LoadPath;
+      fError := LoadError;
+
+      if Terminated then
+        Exit;
+
+      if (fPath = '') then
+      begin
+        fSuccess := True;
+        Exit;
+      end;
+
+      // LoadDirectory keeps the already parsed templates when the same
+      // directory is requested without AForce.
+      if not fTemplates.LoadDirectory(fPath, LoadError, fForce) then
+      begin
+        fError := LoadError;
+        Exit;
+      end;
+
+      fSuccess := True;
+    except
+      on E: Exception do
+      begin
+        fError := E.Message;
+        fSuccess := False;
+      end;
+    end;
+  finally
+    // The form polls Finished; there is no Synchronize here on purpose.
+  end;
+end;
 
 function PathHasADMX(const ADirectory: RawUtf8): Boolean;
 var
@@ -178,13 +311,16 @@ end;
 
 constructor TFrmGPOPolicyEditor.Create(AOwner: TComponent;
   ATemplates: TADMXTemplates; AMachinePol, AUserPol: TGPRegPol;
-  const AInitialPath: RawUtf8);
+  const AInitialPath: RawUtf8; ALoadEvent: TGPOPolicyEditorLoadEvent;
+  AGPO: TGPO);
 begin
   inherited CreateNew(AOwner, 0);
 
   fTemplates := ATemplates;
   fMachinePol := AMachinePol;
   fUserPol := AUserPol;
+  fLoadEvent := ALoadEvent;
+  fLoadGPO := AGPO;
 
   Caption := 'Group Policy Management Editor';
   Width := 1240;
@@ -210,8 +346,12 @@ begin
     fTemplatesPath := DefaultADMXPath;
   fPathEdit.Text := string(fTemplatesPath);
 
-  if ADMXPathHasTemplates(fTemplatesPath) then
+  if Assigned(fLoadEvent) then
+    // Resolve the path (and fetch the Central Store if needed) and parse the
+    // templates in a background thread, so the window opens immediately.
     LoadTemplates
+  else if ADMXPathHasTemplates(fTemplatesPath) then
+    LoadTemplatesSync(False)
   else
   begin
     // Do not block the user with an error dialog on startup: the editor is
@@ -227,6 +367,21 @@ end;
 
 destructor TFrmGPOPolicyEditor.Destroy;
 begin
+  // Stop the background loader before the controls go away. The loader never
+  // touches the UI, so waiting here cannot deadlock.
+  if Assigned(fLoadTimer) then
+  begin
+    fLoadTimer.Enabled := False;
+    fLoadTimer.OnTimer := nil;
+  end;
+  if Assigned(fLoadThread) then
+  begin
+    fLoadThread.Terminate;
+    fLoadThread.WaitFor;
+    FreeAndNil(fLoadThread);
+  end;
+  Screen.Cursor := crDefault;
+
   // The LCL fires OnChange/OnSelectItem while the child controls are being
   // destroyed; the handlers access the element panel and the current policy.
   // Disable them before the controls go away.
@@ -428,9 +583,59 @@ begin
   fElementPanel.BevelOuter := bvNone;
   fElementPanel.AutoSize := True;
   fElementPanel.Height := 0;
+
+  // Polls the loader; worker threads never call Synchronize, so closing the
+  // form while a slow SYSVOL read is in progress cannot deadlock.
+  fLoadTimer := TTimer.Create(Self);
+  fLoadTimer.Interval := 150;
+  fLoadTimer.Enabled := False;
+  fLoadTimer.OnTimer := @LoadTimerTick;
 end;
 
 procedure TFrmGPOPolicyEditor.LoadTemplates(AForce: Boolean);
+begin
+  if not Assigned(fTemplates) then
+    Exit;
+
+  fTemplatesPath := RawUtf8(fPathEdit.Text);
+
+  if not Assigned(fLoadEvent) then
+  begin
+    LoadTemplatesSync(AForce);
+    Exit;
+  end;
+
+  if Assigned(fLoadThread) then
+    Exit;
+
+  fLoading := True;
+
+  // Drop the previous template pointers from the UI before the worker loads
+  // another folder. The templates themselves stay cached until LoadDirectory
+  // decides whether it really has to parse them again.
+  fCurrentPolicy := nil;
+  FreeAndNil(fCurrentConfig);
+  ClearElements;
+  fTree.Items.Clear;
+  fPolicyList.Items.Clear;
+  fExplain.Lines.Clear;
+  fPolicyTitle.Caption := 'Select a setting to edit it.';
+  fStateCombo.ItemIndex := 0;
+  fStateCombo.Enabled := False;
+
+  fStatusLabel.Caption := 'Loading policy definitions...';
+  fExplain.Lines.Text :=
+    'Reading the ADMX/ADML templates and the GPO Registry.pol...';
+  SetBusy(True);
+  Screen.Cursor := crHourGlass;
+
+  fLoadThread := TGPOPolicyEditorLoader.Create(fTemplates, fLoadEvent,
+    fLoadGPO, fTemplatesPath, AForce);
+  fLoadThread.Start;
+  fLoadTimer.Enabled := True;
+end;
+
+procedure TFrmGPOPolicyEditor.LoadTemplatesSync(AForce: Boolean);
 var
   Error: RawUtf8;
 begin
@@ -457,6 +662,112 @@ begin
 
   BuildTree;
   UpdateSummary;
+end;
+
+procedure TFrmGPOPolicyEditor.LoadTimerTick(Sender: TObject);
+begin
+  if Assigned(fLoadThread) and fLoadThread.Finished then
+    FinishTemplateLoad;
+end;
+
+procedure TFrmGPOPolicyEditor.FinishTemplateLoad;
+var
+  LoadedPath, LoadError: RawUtf8;
+  LoadedMachinePol, LoadedUserPol: TGPRegPol;
+  LoadSuccess: Boolean;
+begin
+  if not Assigned(fLoadThread) then
+    Exit;
+
+  fLoadTimer.Enabled := False;
+  fLoadThread.WaitFor;
+
+  LoadedPath := fLoadThread.Path;
+  LoadError := fLoadThread.Error;
+  LoadedMachinePol := fLoadThread.MachinePol;
+  LoadedUserPol := fLoadThread.UserPol;
+  LoadSuccess := fLoadThread.Success;
+  FreeAndNil(fLoadThread);
+
+  if Assigned(LoadedMachinePol) then
+    fMachinePol := LoadedMachinePol;
+  if Assigned(LoadedUserPol) then
+    fUserPol := LoadedUserPol;
+
+  try
+    if not LoadSuccess then
+    begin
+      fTemplates.Clear;
+      BuildTree;
+      fStatusLabel.Caption := 'Unable to load the policy definitions.';
+      if (LoadError <> '') then
+        fExplain.Lines.Text := string(LoadError)
+      else
+        fExplain.Lines.Text := 'Unknown error while loading the templates.';
+      MessageDlg('Group Policy templates',
+        FormatUtf8('Unable to load the templates from "%": %',
+          [fTemplatesPath, LoadError]), mtError, [mbOK], 0);
+      Exit;
+    end;
+
+    if (LoadedPath <> '') then
+    begin
+      fTemplatesPath := LoadedPath;
+      fPathEdit.Text := string(fTemplatesPath);
+      BuildTree;
+      UpdateSummary;
+    end
+    else
+    begin
+      // No folder could be resolved: do not keep showing stale policies.
+      fTemplates.Clear;
+      BuildTree;
+      fStatusLabel.Caption :=
+        'No PolicyDefinitions folder loaded. Click Browse... to select it.';
+      fExplain.Lines.Text :=
+        'Select the folder that contains the ADMX/ADML files, or check that ' +
+        'the ADMX Central Store is available on the SYSVOL.';
+      if (LoadError <> '') then
+      begin
+        fExplain.Lines.Add('');
+        fExplain.Lines.Add(string(LoadError));
+      end;
+    end;
+  finally
+    fLoading := False;
+    SetBusy(False);
+    Screen.Cursor := crDefault;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.SetBusy(AValue: Boolean);
+begin
+  if Assigned(fPathEdit) then
+    fPathEdit.Enabled := not AValue;
+  if Assigned(fBrowseButton) then
+    fBrowseButton.Enabled := not AValue;
+  if Assigned(fReloadButton) then
+    fReloadButton.Enabled := not AValue;
+  if Assigned(fApplyButton) then
+    fApplyButton.Enabled := not AValue;
+  if Assigned(fTree) then
+    fTree.Enabled := not AValue;
+  if Assigned(fPolicyList) then
+    fPolicyList.Enabled := not AValue;
+  if Assigned(fElementPanel) then
+    fElementPanel.Enabled := not AValue;
+  if Assigned(fStateCombo) then
+    fStateCombo.Enabled := not AValue;
+  if Assigned(fScrollBox) then
+    fScrollBox.Enabled := not AValue;
+
+  if not AValue then
+  begin
+    if Assigned(fStateCombo) then
+      fStateCombo.Enabled := Assigned(fCurrentPolicy);
+    if Assigned(fScrollBox) then
+      fScrollBox.Enabled := Assigned(fCurrentPolicy);
+  end;
 end;
 
 procedure TFrmGPOPolicyEditor.UpdateSummary;
