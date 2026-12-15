@@ -55,6 +55,7 @@ type
   { TVisOpenRSAT }
 
   TVisOpenRSAT = class(TForm, IOpenRSATUIContext)
+    Action_CheckUpdates: TAction;
     Action_Properties: TAction;
     Action_Settings: TAction;
     Action_LdapOptions: TAction;
@@ -70,6 +71,7 @@ type
     IniPropStorage1: TIniPropStorage;
     MainMenu: TMainMenu;
     MenuItem1: TMenuItem;
+    MenuItem_CheckUpdates: TMenuItem;
     MenuItem_ShowGPO: TMenuItem;
     MenuItem_RetrieveOldConfiguration: TMenuItem;
     MenuItem_AdvancedFeatures: TMenuItem;
@@ -96,6 +98,7 @@ type
     StatusBar1: TStatusBar;
     Timer_AutoConnect: TTimer;
     procedure Action_AboutExecute(Sender: TObject);
+    procedure Action_CheckUpdatesExecute(Sender: TObject);
     procedure Action_AdvancedFeaturesExecute(Sender: TObject);
     procedure Action_AdvancedFeaturesUpdate(Sender: TObject);
     procedure Action_LdapConnectExecute(Sender: TObject);
@@ -176,6 +179,7 @@ uses
   ufrmrsatoptions,
   ucommon,
   uvisabout,
+  uupdate,
   ufrmmoduleaduc,
   ufrmmoduledns,
   ufrmmodulesitesandservices,
@@ -188,6 +192,11 @@ uses
 procedure TVisOpenRSAT.Action_QuitExecute(Sender: TObject);
 begin
   Close;
+end;
+
+procedure TVisOpenRSAT.Action_CheckUpdatesExecute(Sender: TObject);
+begin
+  CheckForUpdates(Self, VERSION, True);
 end;
 
 procedure TVisOpenRSAT.Action_SettingsExecute(Sender: TObject);
@@ -383,6 +392,7 @@ begin
   end;
   {$ENDIF WINDOWS}
   SetStatusBar(2, FormatUtf8('Version: %', [VERSION]));
+  CheckForUpdates(Self, VERSION, False);
 end;
 
 procedure TVisOpenRSAT.IniPropStorage1RestoreProperties(Sender: TObject);

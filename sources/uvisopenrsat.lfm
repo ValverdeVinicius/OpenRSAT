@@ -117,6 +117,9 @@ object VisOpenRSAT: TVisOpenRSAT
       object MenuItem1: TMenuItem
         Action = Action_About
       end
+      object MenuItem_CheckUpdates: TMenuItem
+        Action = Action_CheckUpdates
+      end
       object MenuItem_RetrieveOldConfiguration: TMenuItem
         Caption = 'Retrieve old configuration'
       end
@@ -144,6 +147,10 @@ object VisOpenRSAT: TVisOpenRSAT
     object Action_About: TAction
       Caption = 'About'
       OnExecute = Action_AboutExecute
+    end
+    object Action_CheckUpdates: TAction
+      Caption = 'Check for updates'
+      OnExecute = Action_CheckUpdatesExecute
     end
     object Action_ShowGPO: TAction
       Caption = 'Show GPO'

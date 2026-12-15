@@ -263,6 +263,9 @@ begin
 
   GridDNS.Clear;
 
+  if not HandleAllocated then
+    Exit;
+
   if Timer_TreeChangeNode.Enabled then
     Timer_TreeChangeNode.Enabled := False;
   Timer_TreeChangeNode.Enabled := True;
@@ -919,6 +922,9 @@ begin
 
   Timer_TreeChangeNode.Enabled := False;
 
+  if not HandleAllocated then
+    Exit;
+
   UpdateNode(TreeDNS.Selected);
 end;
 
@@ -1102,6 +1108,7 @@ begin
   Image2.Visible := not Image1.Visible;
 
   SetupRootNode;
+  Timer_TreeChangeNode.Enabled := False;
 
   PageControl1.ActivePageIndex := 0;
 

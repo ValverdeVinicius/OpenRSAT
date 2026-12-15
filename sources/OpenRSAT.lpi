@@ -478,6 +478,11 @@
         <ComponentName Value="VisAbout"/>
         <ResourceBaseClass Value="Form"/>
       </Unit>
+      <Unit>
+        <Filename Value="uupdate.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="uupdate"/>
+      </Unit>
     </Units>
     <Debugger>
       <BackendConv>
