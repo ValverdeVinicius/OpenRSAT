@@ -397,32 +397,169 @@ begin
   end;
 end;
 
+function DirectoryIsWritable(const ADirectory: TFileName): Boolean;
+var
+  Probe: TFileName;
+  Stream: TFileStream;
+begin
+  result := False;
+  if (ADirectory = '') or not DirectoryExists(ADirectory) then
+    Exit;
+  Probe := IncludeTrailingPathDelimiter(ADirectory) +
+    '.openrsat-write-test-' + IntToStr(GetCurrentProcessId);
+  try
+    Stream := TFileStream.Create(Probe, fmCreate);
+    try
+      result := True;
+    finally
+      Stream.Free;
+    end;
+    DeleteFile(Probe);
+  except
+    result := False;
+  end;
+end;
+
+function RunProcessAndWait(const AExecutable: string;
+  const AParams: array of string; out AOutput: RawUtf8;
+  out AExitCode: Integer): Boolean;
+var
+  Process: TProcess;
+  Stream: TStringStream;
+  Param: string;
+begin
+  result := False;
+  AOutput := '';
+  AExitCode := -1;
+  Process := TProcess.Create(nil);
+  Stream := TStringStream.Create('');
+  try
+    Process.Executable := AExecutable;
+    for Param in AParams do
+      Process.Parameters.Add(Param);
+    Process.Options := [poUsePipes, poStderrToOutPut];
+    Process.ShowWindow := swoHIDE;
+    try
+      Process.Execute;
+      Stream.CopyFrom(Process.Output, 0);
+      Process.WaitOnExit;
+      AExitCode := Process.ExitStatus;
+      AOutput := Trim(Stream.DataString);
+      result := AExitCode = 0;
+    except
+      on E: Exception do
+      begin
+        AOutput := E.Message;
+        result := False;
+      end;
+    end;
+  finally
+    Stream.Free;
+    Process.Free;
+  end;
+end;
+
+function FindPkexec: string;
+begin
+  result := '';
+  if FileExists('/usr/bin/pkexec') then
+    Exit('/usr/bin/pkexec');
+  if FileExists('/bin/pkexec') then
+    Exit('/bin/pkexec');
+end;
+
+function InstallUpdateWithPkexec(const ADownloaded, ATarget: TFileName;
+  out AError: RawUtf8): Boolean;
+{$IFDEF UNIX}
+const
+  PRIVILEGED_INSTALL_SCRIPT =
+    'tmp="$2.update.$$"; trap ''rm -f "$tmp"'' EXIT; ' +
+    'install -m 0755 "$1" "$tmp" && mv -f "$tmp" "$2" && trap - EXIT';
+var
+  Pkexec: string;
+  Output: RawUtf8;
+  ExitCode: Integer;
+begin
+  result := False;
+  AError := '';
+  Pkexec := FindPkexec;
+  if Pkexec = '' then
+  begin
+    AError := FormatUtf8(
+      'OpenRSAT is installed in a protected directory ("%") and pkexec/polkit is not available. Update using your package manager (deb/rpm) or run OpenRSAT from a writable folder.',
+      [ExtractFileDir(ATarget)]);
+    Exit;
+  end;
+  if not RunProcessAndWait(Pkexec, ['/bin/sh', '-c', PRIVILEGED_INSTALL_SCRIPT,
+    'openrsat-update', ADownloaded, ATarget], Output, ExitCode) then
+  begin
+    case ExitCode of
+      126:
+        AError := 'Administrator authentication was cancelled or not allowed.';
+      127:
+        AError := 'Unable to start pkexec/polkit to install the update.';
+    else
+      if Output <> '' then
+        AError := FormatUtf8('Unable to install update to "%": %',
+          [ATarget, Output])
+      else
+        AError := FormatUtf8(
+          'Unable to install update to "%" (pkexec exit code %).',
+          [ATarget, ExitCode]);
+    end;
+    Exit;
+  end;
+  result := True;
+end;
+{$ELSE}
+begin
+  result := False;
+  AError := FormatUtf8('Unable to write update to "%".',
+    [ExtractFileDir(ATarget)]);
+end;
+{$ENDIF}
+
 function PrepareRestart(const ADownloaded, ATarget: TFileName;
   out AError: RawUtf8): Boolean;
 var
   Lines: TStringList;
   ScriptFile, ANewFile: TFileName;
   Pid: string;
+  PrivilegedInstallation: Boolean;
 begin
   result := False;
-  ANewFile := ATarget + '.update';
   AError := '';
-  if FileExists(ANewFile) and not DeleteFile(ANewFile) then
+  PrivilegedInstallation := False;
+
+  {$IFDEF UNIX}
+  if not DirectoryIsWritable(ExtractFileDir(ATarget)) then
   begin
-    AError := FormatUtf8('Unable to remove old update file "%".', [ANewFile]);
-    Exit;
+    if not InstallUpdateWithPkexec(ADownloaded, ATarget, AError) then
+      Exit;
+    PrivilegedInstallation := True;
   end;
-  try
-    if not CopyFile(ADownloaded, ANewFile, False) then
+  {$ENDIF}
+
+  ANewFile := ATarget + '.update';
+  if not PrivilegedInstallation then
+  begin
+    if FileExists(ANewFile) and not DeleteFile(ANewFile) then
     begin
-      AError := FormatUtf8('Unable to copy update to "%".', [ANewFile]);
+      AError := FormatUtf8('Unable to remove old update file "%".', [ANewFile]);
       Exit;
     end;
-  except
-    on E: Exception do
-    begin
-      AError := E.Message;
-      Exit;
+    try
+      if not CopyFile(ADownloaded, ANewFile, False) then
+      begin
+        AError := FormatUtf8('Unable to copy update to "%".', [ANewFile]);
+        Exit;
+      end;
+    except
+      on E: Exception do
+      begin
+        AError := E.Message;
+        Exit;
+      end;
     end;
   end;
 
@@ -464,9 +601,12 @@ begin
     Lines.Add('#!/bin/sh');
     Lines.Add('while kill -0 ' + Pid + ' 2>/dev/null; do sleep 1; done');
     Lines.Add('sleep 1');
-    Lines.Add('mv -f ' + ShellQuote(ANewFile) + ' ' +
-      ShellQuote(ATarget));
-    Lines.Add('chmod +x ' + ShellQuote(ATarget));
+    if not PrivilegedInstallation then
+    begin
+      Lines.Add('mv -f ' + ShellQuote(ANewFile) + ' ' +
+        ShellQuote(ATarget));
+      Lines.Add('chmod +x ' + ShellQuote(ATarget));
+    end;
     Lines.Add(ShellQuote(ATarget) + ' >/dev/null 2>&1 &');
     Lines.Add('rm -f -- ' + ShellQuote(ScriptFile));
     try
