@@ -274,6 +274,14 @@ msgstr ""
 msgid "Alias record. Indicates an alternate or alias DNS domain name for a name already specified in other resource record types used in this zone. The record is also known as the canonical name (CNAME) record type. (RFC 1035)"
 msgstr ""
 
+#: ucommon.rsdnsrecordeditnotsupported
+msgid "Editing this DNS record type is not supported in OpenRSAT."
+msgstr ""
+
+#: ucommon.rsdnsrecordedittitle
+msgid "Edit Resource Record"
+msgstr ""
+
 #: ucommon.rsdnsrecordmx
 msgid "Mail Exchanger (MX)"
 msgstr ""

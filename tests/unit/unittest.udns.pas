@@ -22,6 +22,8 @@ type
     procedure RecordDataToString_A;
     procedure RecordDataToString_AAAA;
     procedure RecordDataToString_AAAAInvalidLength;
+    procedure RecordToBytes_RoundTrip;
+    procedure Build_AAAA_RoundTrip;
   end;
 
 implementation
@@ -87,6 +89,34 @@ end;
 procedure TUnitTestDNS.RecordDataToString_AAAAInvalidLength;
 begin
   CheckEqual(RawDNSRecordDataToString(MakeRawDNSRecord(drrAAAA, [0, 0, 0, 1])), '');
+end;
+
+procedure TUnitTestDNS.RecordToBytes_RoundTrip;
+var
+  Raw, Encoded: RawByteString;
+  DNSRecord: TDNSRecord;
+  Buffer: array[0..$ffff] of Byte;
+  Len: Integer;
+begin
+  Raw := MakeRawDNSRecord(drrA, [192, 0, 2, 250]);
+  Check(DNSRecordBytesToRecord(DNSRecord, PByteArray(Raw)^, Length(Raw)));
+  Len := DNSRecordRecordToBytes(PByteArray(@Buffer[0])^, DNSRecord);
+  CheckEqual(Len, Length(Raw));
+  SetLength(Encoded, Len);
+  Move(Buffer[0], Encoded[1], Len);
+  Check(Encoded = Raw);
+end;
+
+procedure TUnitTestDNS.Build_AAAA_RoundTrip;
+var
+  AAAA: TRRAAAA;
+begin
+  DNSRRAAAABuild(AAAA, '2001:db8::1');
+  CheckEqual(DNSRRAAAAToString(AAAA), '2001:db8::1');
+  DNSRRAAAABuild(AAAA, '::1');
+  CheckEqual(DNSRRAAAAToString(AAAA), '::1');
+  DNSRRAAAABuild(AAAA, '::');
+  CheckEqual(DNSRRAAAAToString(AAAA), '::');
 end;
 
 end.

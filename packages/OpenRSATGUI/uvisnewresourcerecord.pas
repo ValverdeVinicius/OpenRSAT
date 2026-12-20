@@ -126,21 +126,30 @@ type
     fDistinguishedName: String;
     fDomainName: RawUtf8;
     fLog: TSynLogClass;
-
+    fEditMode: Boolean;
+    fObjectName: String;
+    fNodeName: String;
+    fOldRawData: RawByteString;
+    fOriginalRecord: TDNSRecord;
 
     function UpdateFQDN(HostName: RawUtf8): RawUtf8;
 
+    function BuildDistinguishedName(const HostName: String): String;
     function CreateOrUpdateRecord(const dnsRecord: TDNSRecord; const DistinguishedName: String): Boolean;
+    function ReplaceRecord(const dnsRecord: TDNSRecord): Boolean;
+    function SaveRecord(const dnsRecord: TDNSRecord; const HostName: String): Boolean;
 
-    function OKUpdateA(): Boolean;
+    function OKExecuteA(var dnsRecord: TDNSRecord): Boolean;
+    function OKExecuteCNAME(var dnsRecord: TDNSRecord): Boolean;
+    function OKExecutePTR(var dnsRecord: TDNSRecord): Boolean;
+    function OKExecuteMX(var dnsRecord: TDNSRecord): Boolean;
+    function OKExecuteSRV(var dnsRecord: TDNSRecord): Boolean;
 
-    procedure OKExecuteA(var dnsRecord: TDNSRecord);
-    procedure OKExecuteCNAME(var dnsRecord: TDNSRecord);
-    procedure OKExecutePTR(var dnsRecord: TDNSRecord);
-    procedure OKExecuteMX(var dnsRecord: TDNSRecord);
-    procedure OKExecuteSRV(var dnsRecord: TDNSRecord);
+    procedure LoadExistingRecord;
+    procedure DisableNameEdition;
   public
     constructor Create(TheOwner: TComponent; RecordType: TDnsResourceRecord; Serial: Cardinal; LdapClient: TRsatLdapClient; distinguishedName, dcPrefix: String); reintroduce;
+    constructor CreateForEdit(TheOwner: TComponent; LdapClient: TRsatLdapClient; const ZoneDistinguishedName, ObjectDistinguishedName, NodeName: String; const RawData: RawByteString); reintroduce;
 
   end;
 
@@ -162,26 +171,38 @@ end;
 procedure TVisNewResourceRecord.Action_OKExecute(Sender: TObject);
 var
   DnsRecord: TDNSRecord;
+  Saved: Boolean;
 begin
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, 'OK', Self);
 
-  DnsRecord.RecType := Ord(fRecordType);
-  DnsRecord.Version := $05;
-  DnsRecord.Rank := $f0;
-  DnsRecord.Flags := $00;
-  DnsRecord.Serial := fSerial;
-  DnsRecord.TtlSeconds := $e10; // To be defined
-  DnsRecord.Reserved := $00;
-  DnsRecord.Timestamp := $00;   // To be defined
+  ModalResult := mrNone;
 
-  case fRecordType of
-    drrA: OKExecuteA(DnsRecord);
-    drrCNAME: OKExecuteCNAME(DnsRecord);
-    drrPTR: OKExecutePTR(DnsRecord);
-    drrMX: OKExecuteMX(DnsRecord);
-    drrSRV: OKExecuteSRV(DnsRecord);
+  if fEditMode then
+    DnsRecord := fOriginalRecord
+  else
+  begin
+    DnsRecord.RecType := Ord(fRecordType);
+    DnsRecord.Version := $05;
+    DnsRecord.Rank := $f0;
+    DnsRecord.Flags := $00;
+    DnsRecord.Serial := fSerial;
+    DnsRecord.TtlSeconds := $e10; // To be defined
+    DnsRecord.Reserved := $00;
+    DnsRecord.Timestamp := $00;   // To be defined
   end;
+
+  Saved := False;
+  case fRecordType of
+    drrA, drrAAAA: Saved := OKExecuteA(DnsRecord);
+    drrCNAME: Saved := OKExecuteCNAME(DnsRecord);
+    drrPTR: Saved := OKExecutePTR(DnsRecord);
+    drrMX: Saved := OKExecuteMX(DnsRecord);
+    drrSRV: Saved := OKExecuteSRV(DnsRecord);
+  end;
+
+  if Saved then
+    ModalResult := mrOK;
 end;
 
 procedure TVisNewResourceRecord.ComboBox1Change(Sender: TObject);
@@ -206,7 +227,10 @@ end;
 
 procedure TVisNewResourceRecord.Edit_AIPAddressChange(Sender: TObject);
 begin
-  Action_OK.Enabled := IsValidIP(Edit_AIPAddress.Text);
+  if fRecordType = drrAAAA then
+    Action_OK.Enabled := IsValidIP6(Edit_AIPAddress.Text)
+  else
+    Action_OK.Enabled := IsValidIP4(Edit_AIPAddress.Text);
 end;
 
 procedure TVisNewResourceRecord.Edit_CNAMEAliasChange(Sender: TObject);
@@ -264,6 +288,19 @@ begin
     result := FormatUtf8('%.%', [HostName, result]);
 end;
 
+function TVisNewResourceRecord.BuildDistinguishedName(const HostName: String): String;
+var
+  s: String;
+begin
+  if fEditMode then
+    Exit(fObjectName);
+
+  s := HostName;
+  if (s = '') and (fDcPrefix = '') then
+    s := '@';
+  result := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
+end;
+
 function TVisNewResourceRecord.CreateOrUpdateRecord(
   const dnsRecord: TDNSRecord; const DistinguishedName: String): Boolean;
 var
@@ -279,8 +316,11 @@ begin
   result := False;
 
   Len := DNSRecordRecordToBytes(PByteArray(@BytesArray[0])^, dnsRecord);
+  if Len <= 0 then
+    Exit;
 
-  ARawByteString := Copy(String(@BytesArray[0]), 0, Len);
+  SetLength(ARawByteString, Len);
+  Move(BytesArray[0], ARawByteString[1], Len);
 
   BakOnError := fLdapClient.OnError;
   fLdapClient.OnError := nil;
@@ -326,18 +366,63 @@ begin
   result := True;
 end;
 
-function TVisNewResourceRecord.OKUpdateA(): Boolean;
+function TVisNewResourceRecord.ReplaceRecord(const dnsRecord: TDNSRecord): Boolean;
+var
+  BytesArray: Array[0..$ffff] of Byte;
+  NewRawData: RawByteString;
+  Len: Integer;
 begin
-  result := IsValidIP(Edit_AIPAddress.Text);
+  result := False;
+  Len := DNSRecordRecordToBytes(PByteArray(@BytesArray[0])^, dnsRecord);
+  if Len <= 0 then
+    Exit;
+
+  SetLength(NewRawData, Len);
+  Move(BytesArray[0], NewRawData[1], Len);
+
+  if NewRawData = fOldRawData then
+    Exit(True);
+
+  if not fLdapClient.Modify(fObjectName, [
+    Modifier(lmoDelete, 'dnsRecord', fOldRawData),
+    Modifier(lmoAdd, 'dnsRecord', NewRawData)
+  ]) then
+  begin
+    if Assigned(fLog) then
+      fLog.Add.Log(sllError, 'Ldap Modify Error: %', [fLdapClient.ResultString], Self);
+    ShowLdapModifyError(fLdapClient);
+    Exit;
+  end;
+  result := True;
 end;
 
-procedure TVisNewResourceRecord.OKExecuteA(var dnsRecord: TDNSRecord);
+function TVisNewResourceRecord.SaveRecord(const dnsRecord: TDNSRecord;
+  const HostName: String): Boolean;
+begin
+  if fEditMode then
+    result := ReplaceRecord(dnsRecord)
+  else
+    result := CreateOrUpdateRecord(dnsRecord, BuildDistinguishedName(HostName));
+end;
+
+function TVisNewResourceRecord.OKExecuteA(var dnsRecord: TDNSRecord): Boolean;
 var
   A: TRRA;
-  DistinguishedName, s: String;
+  AAAA: TRRAAAA;
 begin
+  result := False;
   try
-    DNSRRABuild(A, Edit_AIPAddress.Text);
+    if fRecordType = drrAAAA then
+    begin
+      DNSRRAAAABuild(AAAA, Edit_AIPAddress.Text);
+      Move(AAAA, dnsRecord.RData[0], SizeOf(TRRAAAA));
+      dnsRecord.DataLength := SizeOf(TRRAAAA);
+    end
+    else
+    begin
+      DNSRRABuild(A, Edit_AIPAddress.Text);
+      dnsRecord.DataLength := Word(DNSRRARecordToBytes(PByteArray(@dnsRecord.RData[0])^, A));
+    end;
   except
     on E: ExceptionInvalidIPFormat do
     begin
@@ -347,69 +432,45 @@ begin
       Exit;
     end;
   end;
-  dnsRecord.DataLength := Word(DNSRRARecordToBytes(PByteArray(@dnsRecord.RData[0])^, A));
-
-  s := Edit_AHost.Text;
-  if (s = '') and (fDcPrefix = '') then
-    s := '@';
-  DistinguishedName := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
-
-  CreateOrUpdateRecord(dnsRecord, DistinguishedName);
+  result := SaveRecord(dnsRecord, Edit_AHost.Text);
 end;
 
-procedure TVisNewResourceRecord.OKExecuteCNAME(var dnsRecord: TDNSRecord);
+function TVisNewResourceRecord.OKExecuteCNAME(var dnsRecord: TDNSRecord): Boolean;
 var
   CNAME: TRRCname;
-  DistinguishedName, s: String;
 begin
+  result := False;
   DNSRRCNAMEBuild(CNAME, Edit_CNAMEFQDNTARGET.Text);
   dnsRecord.DataLength := Word(DNSRRCNAMERecordToBytes(PByteArray(@dnsRecord.RData[0])^, CNAME));
-
-  s := Edit_CNAMEAlias.Text;
-  if (s = '') and (fDcPrefix = '') then
-    s := '@';
-  DistinguishedName := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
-
-  CreateOrUpdateRecord(dnsRecord, DistinguishedName);
+  result := SaveRecord(dnsRecord, Edit_CNAMEAlias.Text);
 end;
 
-procedure TVisNewResourceRecord.OKExecutePTR(var dnsRecord: TDNSRecord);
+function TVisNewResourceRecord.OKExecutePTR(var dnsRecord: TDNSRecord): Boolean;
 var
-  DistinguishedName, s: String;
   APTR: TRRPTR;
 begin
+  result := False;
   DNSRRPTRBuild(APTR, Edit_PTRHostname.Text);
   dnsRecord.DataLength := Word(DNSRRPTRRecordToBytes(PByteArray(@dnsRecord.RData[0])^, APTR));
-
-  s := Edit_PTRHost.Text;
-  if (s = '') and (fDcPrefix = '') then
-    s := '@';
-  DistinguishedName := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
-
-  CreateOrUpdateRecord(dnsRecord, DistinguishedName);
+  result := SaveRecord(dnsRecord, Edit_PTRHost.Text);
 end;
 
-procedure TVisNewResourceRecord.OKExecuteMX(var dnsRecord: TDNSRecord);
+function TVisNewResourceRecord.OKExecuteMX(var dnsRecord: TDNSRecord): Boolean;
 var
   MX: TRRMX;
-  DistinguishedName, s: String;
 begin
+  result := False;
   DNSRRMXBuild(MX, Edit_MXMailServer.Text, StrToInt(Edit_MXPriority.Text));
   dnsRecord.DataLength := Word(DNSRRMXRecordToBytes(PByteArray(@dnsRecord.RData[0])^, MX));
-
-  s := Edit_MXHost.Text;
-  if (s = '') and (fDcPrefix = '') then
-    s := '@';
-  DistinguishedName := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
-
-  CreateOrUpdateRecord(dnsRecord, DistinguishedName);
+  result := SaveRecord(dnsRecord, Edit_MXHost.Text);
 end;
 
-procedure TVisNewResourceRecord.OKExecuteSRV(var dnsRecord: TDNSRecord);
+function TVisNewResourceRecord.OKExecuteSRV(var dnsRecord: TDNSRecord): Boolean;
 var
   SRV: TRRSRV;
-  DistinguishedName, s: String;
+  s: String;
 begin
+  result := False;
   DNSRRSRVBuild(SRV, StrToInt(Edit2.Text), StrToint(Edit3.Text), StrToInt(Edit4.Text), Edit5.Text);
   dnsRecord.DataLength := Word(DNSRRSRVRecordToBytes(PByteArray(@dnsRecord.RData[0])^, SRV));
 
@@ -423,9 +484,92 @@ begin
     else
       s := Format('%s.%s', [s, ComboBox2.Text]);
   end;
-  DistinguishedName := Format('DC=%s%s,%s', [s, fDcPrefix, fDistinguishedName]);
+  result := SaveRecord(dnsRecord, s);
+end;
 
-  CreateOrUpdateRecord(dnsRecord, DistinguishedName);
+procedure TVisNewResourceRecord.LoadExistingRecord;
+var
+  Data: RawUtf8;
+  CNAME: TRRCname;
+  APTR: TRRPTR;
+  MX: TRRMX;
+  SRV: TRRSRV;
+  p: SizeInt;
+begin
+  Data := DNSRecordDataToString(fOriginalRecord);
+  case fRecordType of
+    drrA, drrAAAA:
+    begin
+      if fNodeName = '@' then
+        Edit_AHost.Text := ''
+      else
+        Edit_AHost.Text := fNodeName;
+      Edit_AHostChange(nil);
+      Edit_AIPAddress.Text := Data;
+      Edit_AIPAddressChange(nil);
+    end;
+    drrCNAME:
+    begin
+      if fNodeName = '@' then
+        Edit_CNAMEAlias.Text := ''
+      else
+        Edit_CNAMEAlias.Text := fNodeName;
+      Edit_CNAMEAliasChange(nil);
+      if DNSRRCNAMEBytesToRecord(CNAME, PByteArray(@fOriginalRecord.RData[0])^) then
+        Data := DNSRRCNAMEToString(CNAME);
+      Edit_CNAMEFQDNTARGET.Text := Data;
+    end;
+    drrPTR:
+    begin
+      Edit_PTRHost.Text := fNodeName;
+      Edit_PTRHostChange(nil);
+      if DNSRRPTRBytesToRecord(APTR, PByteArray(@fOriginalRecord.RData[0])^) then
+        Data := DNSRRPTRToString(APTR);
+      Edit_PTRHostname.Text := Data;
+    end;
+    drrMX:
+    begin
+      if fNodeName = '@' then
+        Edit_MXHost.Text := ''
+      else
+        Edit_MXHost.Text := fNodeName;
+      Edit_MXHostChange(nil);
+      if DNSRRMXBytesToRecord(MX, PByteArray(@fOriginalRecord.RData[0])^) then
+      begin
+        Edit_MXMailServer.Text := DNSCOUNTNAMEToString(MX.Exchange);
+        Edit_MXPriority.Text := IntToStr(MX.Preference);
+      end;
+    end;
+    drrSRV:
+    begin
+      p := Pos('.', fNodeName);
+      if p > 0 then
+      begin
+        ComboBox1.Text := Copy(fNodeName, 1, p - 1);
+        ComboBox2.Text := Copy(fNodeName, p + 1, Length(fNodeName) - p);
+      end
+      else
+        ComboBox1.Text := fNodeName;
+      Edit1.Text := fDomainName;
+      if DNSRRSRVBytesToRecord(SRV, PByteArray(@fOriginalRecord.RData[0])^) then
+      begin
+        Edit2.Text := IntToStr(SRV.wPriority);
+        Edit3.Text := IntToStr(SRV.wWeight);
+        Edit4.Text := IntToStr(SRV.wPort);
+        Edit5.Text := DNSCOUNTNAMEToString(SRV.nameTarget);
+      end;
+    end;
+  end;
+end;
+
+procedure TVisNewResourceRecord.DisableNameEdition;
+begin
+  Edit_AHost.Enabled := False;
+  Edit_CNAMEAlias.Enabled := False;
+  Edit_PTRHost.Enabled := False;
+  Edit_MXHost.Enabled := False;
+  ComboBox1.Enabled := False;
+  ComboBox2.Enabled := False;
 end;
 
 constructor TVisNewResourceRecord.Create(TheOwner: TComponent;
@@ -440,6 +584,7 @@ begin
   if Assigned(fLog) then
     fLog.Add.Log(sllTrace, 'Create', Self);
 
+  fEditMode := False;
   fSerial := Serial;
   fLdapClient := LdapClient;
   fDcPrefix := dcPrefix;
@@ -457,7 +602,7 @@ begin
   // Active a page
   case fRecordType of
     drrCNAME: PageControl1.ActivePage := TS_CNAME;
-    drrA: PageControl1.ActivePage := TS_A;
+    drrA, drrAAAA: PageControl1.ActivePage := TS_A;
     drrMX: PageControl1.ActivePage := TS_MX;
     drrPTR: PageControl1.ActivePage := TS_PTR;
     drrSRV: PageControl1.ActivePage := TS_SRV;
@@ -467,6 +612,58 @@ begin
     PageControl1.ActivePage.TabVisible := True
   else
     Close;
+end;
+
+constructor TVisNewResourceRecord.CreateForEdit(TheOwner: TComponent;
+  LdapClient: TRsatLdapClient; const ZoneDistinguishedName,
+  ObjectDistinguishedName, NodeName: String; const RawData: RawByteString);
+var
+  pairs: TNameValueDNs;
+begin
+  Inherited Create(TheOwner);
+
+  fLog := TOpenRSATLog;
+  if Assigned(fLog) then
+    fLog.Add.Log(sllTrace, 'CreateForEdit', Self);
+
+  fEditMode := True;
+  fLdapClient := LdapClient;
+  fDcPrefix := '';
+  fDistinguishedName := ZoneDistinguishedName;
+  fObjectName := ObjectDistinguishedName;
+  fNodeName := NodeName;
+  fOldRawData := RawData;
+
+  if ParseDN(fDistinguishedName, pairs) then
+    if Length(pairs) > 0 then
+      fDomainName := pairs[0].Value;
+
+  if not DNSRecordBytesToRecord(fOriginalRecord, PByteArray(RawData)^, Length(RawData)) then
+  begin
+    ModalResult := mrCancel;
+    Exit;
+  end;
+  fRecordType := TDnsResourceRecord(fOriginalRecord.RecType);
+  fSerial := fOriginalRecord.Serial;
+
+  Caption := rsDNSRecordEditTitle;
+
+  // Disable active page
+  PageControl1.ActivePage := nil;
+
+  // Active a page
+  case fRecordType of
+    drrCNAME: PageControl1.ActivePage := TS_CNAME;
+    drrA, drrAAAA: PageControl1.ActivePage := TS_A;
+    drrMX: PageControl1.ActivePage := TS_MX;
+    drrPTR: PageControl1.ActivePage := TS_PTR;
+    drrSRV: PageControl1.ActivePage := TS_SRV;
+  end;
+  if Assigned(PageControl1.ActivePage) then
+    PageControl1.ActivePage.TabVisible := True;
+
+  LoadExistingRecord;
+  DisableNameEdition;
 end;
 
 end.

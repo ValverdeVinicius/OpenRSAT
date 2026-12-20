@@ -29,6 +29,7 @@ uses
   ufrmoption,
   umodule,
   umoduleaddns,
+  udns,
   ursatldapclient,
   uopenrsatuicontextinterface,
   udnsservice,
@@ -68,6 +69,7 @@ type
     Action_Next: TAction;
     Action_Parent: TAction;
     Action_Property: TAction;
+    Action_Edit: TAction;
     Action_Delete: TAction;
     Action_Refresh: TAction;
     ActionList_DNS: TActionList;
@@ -87,6 +89,7 @@ type
     MenuItem7: TMenuItem;
     MenuItem8: TMenuItem;
     MenuItem9: TMenuItem;
+    MenuItem_Edit: TMenuItem;
     PageControl1: TPageControl;
     Panel1: TPanel;
     Panel_Error: TPanel;
@@ -108,10 +111,9 @@ type
     TisSearchEdit_GridDNS: TTisSearchEdit;
     TisSearchEdit_TreeDNS: TTisSearchEdit;
     ToolBar1: TToolBar;
-    ToolButton1: TToolButton;
     ToolButton_Previous: TToolButton;
-    ToolButton10: TToolButton;
     ToolButton_Delete: TToolButton;
+    ToolButton_Edit: TToolButton;
     ToolButton_Next: TToolButton;
     ToolButton_Parent: TToolButton;
     ToolButton4: TToolButton;
@@ -120,6 +122,8 @@ type
     TreeDNS: TTreeView;
     procedure Action_DeleteExecute(Sender: TObject);
     procedure Action_DeleteUpdate(Sender: TObject);
+    procedure Action_EditExecute(Sender: TObject);
+    procedure Action_EditUpdate(Sender: TObject);
     procedure Action_NewZoneExecute(Sender: TObject);
     procedure Action_NewZoneUpdate(Sender: TObject);
     procedure Action_NextExecute(Sender: TObject);
@@ -169,11 +173,16 @@ type
     /// get the focused object full distinguished name
     // - look for a focused object in the grid, then fallback to the tree
     function GetFocusedObject: RawUtf8;
+    /// get the selected DNS record row and decode its dnsRecord value
+    function GetSelectedRecord(out RowData: PDocVariantData;
+      out DNSRecord: TDNSRecord): Boolean;
     /// ask user confirmation before object deletion
     procedure DoBeforeDelete(out Allow: Boolean);
   public
     /// delete the selected object
     procedure DoDelete;
+    /// edit the selected DNS record
+    procedure DoEditRecord;
     /// open the new zone wizard
     procedure DoNewZone;
     /// open the new record wizard
@@ -231,15 +240,21 @@ uses
   mormot.net.dns,
   mormot.core.text,
   uvisselectnewrecordtype,
+  uvisnewresourcerecord,
   ucommon,
   ucommonui,
   utheme,
   uvisnewzonewizard,
   ursatldapclientui,
-  udns,
   uhelpers;
 
 {$R *.lfm}
+
+function IsEditableDNSRecord(const DNSRecord: TDNSRecord): Boolean;
+begin
+  result := TDnsResourceRecord(DNSRecord.RecType) in [drrA, drrAAAA, drrCNAME,
+    drrPTR, drrMX, drrSRV];
+end;
 
 { TFrmModuleDNS }
 
@@ -350,6 +365,26 @@ begin
   end;
 end;
 
+function TFrmModuleDNS.GetSelectedRecord(out RowData: PDocVariantData;
+  out DNSRecord: TDNSRecord): Boolean;
+var
+  RawData: RawByteString;
+begin
+  result := False;
+  RowData := nil;
+  if not Assigned(LdapClient) or not LdapClient.Connected then
+    Exit;
+  if not GridDNS.Focused or (GridDNS.SelectedCount <> 1) then
+    Exit;
+  RowData := GridDNS.SelectedRows._[0];
+  if not Assigned(RowData) or not RowData^.Exists('rawdata') then
+    Exit;
+  RawData := RowData^.S['rawdata'];
+  if Length(RawData) < 24 then
+    Exit;
+  result := DNSRecordBytesToRecord(DNSRecord, PByteArray(RawData)^, Length(RawData));
+end;
+
 procedure TFrmModuleDNS.DoBeforeDelete(out Allow: Boolean);
 begin
   if MessageDlg(rsTitleDeleteObject, rsDeleteObjectsConfirmation, mtConfirmation, mbYesNoCancel, 0) <> mrYes then
@@ -383,6 +418,41 @@ begin
   end;
 
   DoRefresh;
+end;
+
+procedure TFrmModuleDNS.DoEditRecord;
+var
+  RowData: PDocVariantData;
+  DNSRecord: TDNSRecord;
+  RawData: RawByteString;
+  ObjectName, ZoneName, NodeName: String;
+  Pairs: TNameValueDNs;
+  Vis: TVisNewResourceRecord;
+begin
+  if not GetSelectedRecord(RowData, DNSRecord) then
+    Exit;
+  if not IsEditableDNSRecord(DNSRecord) then
+  begin
+    MessageDlg(rsDNSRecordEditNotSupported, mtInformation, [mbOK], 0);
+    Exit;
+  end;
+
+  ObjectName := RowData^.S['objectName'];
+  RawData := RowData^.S['rawdata'];
+  ZoneName := GetParentDN(ObjectName);
+  NodeName := RowData^.S['name'];
+  if (TDnsResourceRecord(DNSRecord.RecType) <> drrPTR) and
+     ParseDN(ObjectName, Pairs, True) and (Length(Pairs) > 0) then
+    NodeName := Pairs[0].Value;
+
+  Vis := TVisNewResourceRecord.CreateForEdit(Self, LdapClient, ZoneName,
+    ObjectName, NodeName, RawData);
+  try
+    if Vis.ShowModal = mrOK then
+      DoRefresh;
+  finally
+    FreeAndNil(Vis);
+  end;
 end;
 
 procedure TFrmModuleDNS.DoNewZone;
@@ -840,6 +910,13 @@ begin
   if not Assigned(NodeData) then
     Exit;
 
+  // A record row opens the edit dialog; a folder row navigates in the tree
+  if NodeData^.Exists('rawdata') then
+  begin
+    DoEditRecord;
+    Exit;
+  end;
+
   if Assigned(TreeDNS.Selected) then
   begin
     if NodeData^.S['name'] = rsDNSSameAsParentFolder then
@@ -1033,6 +1110,20 @@ end;
 procedure TFrmModuleDNS.Action_PropertyExecute(Sender: TObject);
 begin
   DoOpenProperty;
+end;
+
+procedure TFrmModuleDNS.Action_EditExecute(Sender: TObject);
+begin
+  DoEditRecord;
+end;
+
+procedure TFrmModuleDNS.Action_EditUpdate(Sender: TObject);
+var
+  RowData: PDocVariantData;
+  DNSRecord: TDNSRecord;
+begin
+  Action_Edit.Enabled := GetSelectedRecord(RowData, DNSRecord) and
+    IsEditableDNSRecord(DNSRecord);
 end;
 
 procedure TFrmModuleDNS.Action_PropertyUpdate(Sender: TObject);

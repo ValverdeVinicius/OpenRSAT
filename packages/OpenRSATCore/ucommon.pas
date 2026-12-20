@@ -405,6 +405,8 @@ resourcestring
   rsDNSRecordMXDescription = 'Mail exchanger (MX) record. Provides message routing to a specified mail exchange host that is acting as a mail exchanger for a specified DNS domain name. MX records use a 16-bit integer to indicate host priority in message routing where multiple mail exchange hosts are specified. For each mail exchange host specified in this record type, a corresponding host address (A) type record is needed. (RFC 1035)';
   rsDNSRecordPTRDescription = 'Pointer (PTR) record. Points to a location in the domain name space. PTR records are typically used in special domains to perform reverse lookups of address-to-name mappings. Each record provides simple data that points to some other location in the domain name space (usually a forward lookup zone). Where PTR records are used, no additional section processing is implied or caused by their presence. (RFC 1035)';
   rsDNSRecordSRVDescription = 'Service (SRV) record. Allows administrators to use several servers for a single DNS domain, to easily move a TCP/IP service from one host to another host with administration, and to designate some service provider hosts as primary servers for a service and other hosts as backups. DNS clients that use a SRV-type query ask for a specific TCP/IP service and protocol mapped to a specific DNS domain and receive the names of any available servers. (RFC 2052)';
+  rsDNSRecordEditTitle = 'Edit Resource Record';
+  rsDNSRecordEditNotSupported = 'Editing this DNS record type is not supported in OpenRSAT.';
 
   // DNS PROPERTY ZONE TYPE
   rsDNSZoneTypeCache = 'Cache';

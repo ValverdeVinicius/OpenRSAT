@@ -448,6 +448,8 @@ function DNSRRAAAABytesToRecord(out AAAA: TRRAAAA; const Buffer: TByteArray): Bo
 function DNSRRAAAAToString(const AAAA: TRRAAAA): RawUtf8;
 // Make a DNS record AAAA bytes array human readable.
 function DNSRRAAAAToStringFromBytes(const Buffer: TByteArray): RawUtf8;
+// Build a TRRAAAA from arguments.
+procedure DNSRRAAAABuild(var AAAA: TRRAAAA; const AValue: RawUtf8);
 
 // Decode a DNS record SOA bytes array into a TRRSOA record.
 function DNSRRSOABytesToRecord(out SOA: TRRSOA; const Buffer: TByteArray): Boolean;
@@ -1384,8 +1386,7 @@ begin
   DataLength := DNSRecord.DataLength;
   for i := 0 to DataLength - 1 do
     Buffer[24 + i] := DNSRecord.RData[i];
-  Buffer[24 + DataLength] := 0;
-  result := 24 + DataLength + 1;
+  result := 24 + DataLength;
 end;
 
 function DNSRecordToString(const DNSRecord: TDNSRecord): RawUtf8;
@@ -1522,6 +1523,15 @@ begin
   result := '';
   if DNSRRAAAABytesToRecord(AAAA, Buffer) then
     result := DNSRRAAAAToString(AAAA);
+end;
+
+procedure DNSRRAAAABuild(var AAAA: TRRAAAA; const AValue: RawUtf8);
+var
+  IP6: TNetIP6;
+begin
+  if not ToIP6(AValue, IP6) then
+    raise ExceptionInvalidIPFormat.Create('Invalid IP6 format.');
+  Move(IP6, AAAA, SizeOf(TRRAAAA));
 end;
 
 function DNSRRSOABytesToRecord(out SOA: TRRSOA; const Buffer: TByteArray

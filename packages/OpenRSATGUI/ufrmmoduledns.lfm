@@ -78,28 +78,21 @@ object FrmModuleDNS: TFrmModuleDNS
         Top = 2
         Action = Action_Property
       end
-      object ToolButton6: TToolButton
-        Left = 114
-        Height = 24
+      object ToolButton_Edit: TToolButton
+        Left = 106
         Top = 2
-        Style = tbsSeparator
+        Action = Action_Edit
       end
-      object ToolButton10: TToolButton
-        Left = 146
+      object ToolButton6: TToolButton
+        Left = 130
         Height = 24
         Top = 2
         Style = tbsSeparator
       end
       object ToolButton_Delete: TToolButton
-        Left = 122
+        Left = 138
         Top = 2
         Action = Action_Delete
-      end
-      object ToolButton1: TToolButton
-        Left = 106
-        Height = 24
-        Top = 2
-        Style = tbsSeparator
       end
     end
     object Image1: TImage
@@ -697,6 +690,13 @@ object FrmModuleDNS: TFrmModuleDNS
       OnExecute = Action_OtherNewRecordsExecute
       OnUpdate = Action_OtherNewRecordsUpdate
     end
+    object Action_Edit: TAction
+      Caption = 'Edit'
+      ImageIndex = 4
+      ShortCut = 113
+      OnExecute = Action_EditExecute
+      OnUpdate = Action_EditUpdate
+    end
     object Action_Delete: TAction
       Caption = 'Delete'
       ImageIndex = 13
@@ -725,6 +725,9 @@ object FrmModuleDNS: TFrmModuleDNS
     end
     object MenuItem6: TMenuItem
       Action = Action_OtherNewRecords
+    end
+    object MenuItem_Edit: TMenuItem
+      Action = Action_Edit
     end
     object Separator1: TMenuItem
       Caption = '-'
