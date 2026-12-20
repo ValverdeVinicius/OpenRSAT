@@ -1,0 +1,66 @@
+name: Auto version and release tag
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  bump-tag-release:
+    name: Bump version, create tag and trigger release build
+    if: ${{ !contains(github.event.head_commit.message, '[auto-release]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bump version, commit, tag and push
+        id: release
+        run: |
+          set -euo pipefail
+
+          if [ -n "$(git tag --points-at HEAD)" ]; then
+            echo "HEAD already has a tag; nothing to do."
+            exit 0
+          fi
+
+          LATEST_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          if [ -z "${LATEST_TAG}" ]; then
+            NEXT_VERSION="0.4.1"
+          else
+            LATEST_VERSION="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST_VERSION}"
+            NEXT_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+          fi
+          TAG="v${NEXT_VERSION}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          printf "const\n  VERSION = '%s';\n" "${NEXT_VERSION}" > sources/version.inc
+          git add sources/version.inc
+          git commit -m "[auto-release] Bump version to ${NEXT_VERSION}"
+          git tag -a "${TAG}" -m "OpenRSAT ${NEXT_VERSION}"
+
+          git push origin "HEAD:main"
+          git push origin "${TAG}"
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Trigger Cross-Platform Build workflow on new tag
+        if: steps.release.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build.yml --ref "${{ steps.release.outputs.tag }}"
