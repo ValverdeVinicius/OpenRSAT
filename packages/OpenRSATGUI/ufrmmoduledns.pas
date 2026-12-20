@@ -376,7 +376,7 @@ begin
     Exit;
   if not GridDNS.Focused or (GridDNS.SelectedCount <> 1) then
     Exit;
-  RowData := GridDNS.SelectedRows._[0];
+  RowData := GridDNS.GetNodeAsPDocVariantData(GridDNS.GetFirstSelected());
   if not Assigned(RowData) or not RowData^.Exists('rawdata') then
     Exit;
   RawData := RowData^.S['rawdata'];
@@ -436,6 +436,9 @@ begin
     MessageDlg(rsDNSRecordEditNotSupported, mtInformation, [mbOK], 0);
     Exit;
   end;
+
+  if not RowData^.Exists('objectName') or not RowData^.Exists('name') then
+    Exit;
 
   ObjectName := RowData^.S['objectName'];
   RawData := RowData^.S['rawdata'];
