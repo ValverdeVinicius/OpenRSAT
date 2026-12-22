@@ -7,6 +7,7 @@ interface
 uses
   Classes,
   SysUtils,
+  DateUtils,
   mormot.core.test,
   mormot.core.base,
   mormot.net.dns,
@@ -24,6 +25,8 @@ type
     procedure RecordDataToString_AAAAInvalidLength;
     procedure RecordToBytes_RoundTrip;
     procedure Build_AAAA_RoundTrip;
+    procedure RecordTimestampToString_Static;
+    procedure RecordTimestampToString_Dynamic;
   end;
 
 implementation
@@ -117,6 +120,26 @@ begin
   CheckEqual(DNSRRAAAAToString(AAAA), '::1');
   DNSRRAAAABuild(AAAA, '::');
   CheckEqual(DNSRRAAAAToString(AAAA), '::');
+end;
+
+procedure TUnitTestDNS.RecordTimestampToString_Static;
+var
+  DNSRecord: TDNSRecord;
+begin
+  DNSRecord.Timestamp := 0;
+  CheckEqual(DNSRecordTimestampToString(DNSRecord), 'static');
+end;
+
+procedure TUnitTestDNS.RecordTimestampToString_Dynamic;
+var
+  DNSRecord: TDNSRecord;
+  Expected: RawUtf8;
+begin
+  // 3735000 hours since 1601-01-01 UTC = 2027-02-02 00:00:00 UTC
+  DNSRecord.Timestamp := 3735000;
+  Expected := FormatDateTime('dd/mm/yyyy hh:nn:ss',
+    UniversalTimeToLocal(EncodeDate(2027, 2, 2)));
+  CheckEqual(DNSRecordTimestampToString(DNSRecord), Expected);
 end;
 
 end.

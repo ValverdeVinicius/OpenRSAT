@@ -407,6 +407,11 @@ function DNSRecordRecordToBytes(out Buffer: TByteArray; const DNSRecord: TDNSRec
 // Make a TDNSRecord record human readable.
 // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dnsp/6912b338-5472-4f59-b912-0edb536b6ed8
 function DNSRecordToString(const DNSRecord: TDNSRecord): RawUtf8;
+// Make a TDNSRecord.Timestamp human readable, like Windows DNS Manager.
+// - a zero timestamp identifies a static record and is rendered as 'static'
+// - otherwise the timestamp is the number of hours since 1601-01-01 UTC and
+//   is converted to the local date/time of the last update
+function DNSRecordTimestampToString(const DNSRecord: TDNSRecord): RawUtf8;
 // Make a TDNSRecord.RData record human readable.
 // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dnsp/6912b338-5472-4f59-b912-0edb536b6ed8
 function DNSRecordDataToString(const DNSRecord: TDNSRecord): RawUtf8;
@@ -1392,6 +1397,18 @@ end;
 function DNSRecordToString(const DNSRecord: TDNSRecord): RawUtf8;
 begin
   result := DNSRecordDataToString(DNSRecord);
+end;
+
+function DNSRecordTimestampToString(const DNSRecord: TDNSRecord): RawUtf8;
+var
+  TimestampUTC: TDateTime;
+begin
+  if DNSRecord.Timestamp = 0 then
+    Exit('static');
+  // Do not use IncHour() here: on FPC 3.2.2 it returns an off-by-one-day
+  // result when its starting TDateTime is negative.
+  TimestampUTC := DNSRecord.Timestamp / 24 - DAYS_BETWEEN_1601_AND_1900;
+  result := FormatDateTime('dd/mm/yyyy hh:nn:ss', UniversalTimeToLocal(TimestampUTC));
 end;
 
 function DNSRecordDataToString(const DNSRecord: TDNSRecord): RawUtf8;

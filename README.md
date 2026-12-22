@@ -120,7 +120,8 @@ Translation files (.pot / .po) can be updated by running the `update_package.py`
 
 ## Documentation
 
-Not documented yet.
+* [Build from source](build.md)
+* [Release, tag e CI/CD](RELEASE.md)
 
 ## Community and support
 

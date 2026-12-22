@@ -421,7 +421,7 @@ begin
   D.AddValue('data', DNSRecordDataToString(DNSRecord));
   D.AddValue('_type', DNSRecord.RecType);
   D.AddValue('type',  DnsResourceRecordToStr(TDnsResourceRecord(dnsRecord.RecType)));
-  D.AddValue('timestamp', '');
+  D.AddValue('timestamp', DNSRecordTimestampToString(DNSRecord));
   D.AddValue('rawdata', R);
   D.AddValue('objectName', ObjectN);
 end;
