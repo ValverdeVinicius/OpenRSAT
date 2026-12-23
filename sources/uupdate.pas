@@ -26,6 +26,7 @@ type
     Name: RawUtf8;
     Url: RawUtf8;
     Size: Int64;
+    Digest: RawUtf8;
   end;
 
   TUpdateAssetDynArray = array of TUpdateAsset;
@@ -38,6 +39,7 @@ type
     AssetName: RawUtf8;
     AssetUrl: RawUtf8;
     AssetSize: Int64;
+    AssetDigest: RawUtf8;
     ChecksumUrl: RawUtf8;
   end;
 
@@ -61,6 +63,7 @@ type
     fDestFile: TFileName;
     fAssetName: RawUtf8;
     fChecksumUrl: RawUtf8;
+    fAssetDigest: RawUtf8;
     fProgressCurrent: Int64;
     fProgressTotal: Int64;
     fError: RawUtf8;
@@ -70,7 +73,7 @@ type
     procedure Execute; override;
   public
     constructor Create(const AUrl: RawUtf8; const ADestFile: TFileName;
-      const AAssetName, AChecksumUrl: RawUtf8);
+      const AAssetName, AChecksumUrl, AAssetDigest: RawUtf8);
     property ProgressCurrent: Int64 read fProgressCurrent;
     property ProgressTotal: Int64 read fProgressTotal;
     property Error: RawUtf8 read fError;
@@ -174,27 +177,64 @@ begin
     result := ADoc^.U[AName];
 end;
 
+function IsTransientHttpStatus(AStatus: Integer): Boolean;
+begin
+  result := (AStatus = 0) or (AStatus = 400) or (AStatus = 408) or
+    (AStatus = 425) or (AStatus = 429) or (AStatus >= 500);
+end;
+
+function Sha256FromDigest(const ADigest: RawUtf8): RawUtf8;
+begin
+  result := '';
+  if (Length(ADigest) > 7) and
+     SameText(Copy(ADigest, 1, 7), 'sha256:') then
+    result := Trim(Copy(ADigest, 8, MaxInt));
+  if Length(result) <> 64 then
+    result := '';
+end;
+
 function HttpGetText(const AUrl, AHeader: RawUtf8;
   out ABody: RawByteString; out AError: RawUtf8): Integer;
+const
+  MAX_ATTEMPTS = 5;
 var
   Client: TSimpleHttpClient;
+  Attempt: Integer;
 begin
   result := 0;
   ABody := '';
   AError := '';
-  Client := TSimpleHttpClient.Create(False);
-  try
-    result := Client.Request(AUrl, 'GET', AHeader, '', '', 0);
-    ABody := Client.Body;
-    if result <> 200 then
-      AError := FormatUtf8('HTTP % from %: %',
-        [result, AUrl, Client.LastError]);
-  except
-    on E: Exception do
-    begin
-      result := 0;
-      AError := E.Message;
+  for Attempt := 1 to MAX_ATTEMPTS do
+  begin
+    Client := TSimpleHttpClient.Create(False);
+    try
+      try
+        if Assigned(Client.Options) then
+          Client.Options^.UserAgent := 'OpenRSAT';
+        result := Client.Request(AUrl, 'GET', AHeader, '', '', 0);
+        ABody := Client.Body;
+        if result = 200 then
+        begin
+          AError := '';
+          Exit;
+        end;
+        AError := FormatUtf8('HTTP % from %: %',
+          [result, AUrl, Client.LastError]);
+      except
+        on E: Exception do
+        begin
+          result := 0;
+          ABody := '';
+          AError := E.Message;
+        end;
+      end;
+    finally
+      Client.Free;
     end;
+    if (Attempt >= MAX_ATTEMPTS) or
+       not IsTransientHttpStatus(result) then
+      Break;
+    Sleep(1000 shl (Attempt - 1)); // 1s, 2s, 4s, 8s
   end;
 end;
 
@@ -259,8 +299,7 @@ begin
   FillChar(AInfo, SizeOf(AInfo), 0);
   AError := '';
   Status := HttpGetText(GITHUB_LATEST_RELEASE_URL,
-    'Accept: application/vnd.github+json' + #13#10 +
-    'User-Agent: OpenRSAT', Body, AError);
+    'Accept: application/vnd.github+json', Body, AError);
   if (Status <> 200) or (Body = '') then
   begin
     if AError = '' then
@@ -300,6 +339,7 @@ begin
           Continue;
         AssetItem.Name := JsonText(AssetDoc, 'name');
         AssetItem.Url := JsonText(AssetDoc, 'browser_download_url');
+        AssetItem.Digest := JsonText(AssetDoc, 'digest');
         if AssetDoc^.Exists('size') then
           AssetItem.Size := AssetDoc^.I['size']
         else
@@ -321,6 +361,7 @@ begin
         AInfo.AssetName := AssetsList[i].Name;
         AInfo.AssetUrl := AssetsList[i].Url;
         AInfo.AssetSize := AssetsList[i].Size;
+        AInfo.AssetDigest := AssetsList[i].Digest;
         Exit(True);
       end;
 
@@ -653,7 +694,8 @@ end;
 { TUpdateDownloadThread }
 
 constructor TUpdateDownloadThread.Create(const AUrl: RawUtf8;
-  const ADestFile: TFileName; const AAssetName, AChecksumUrl: RawUtf8);
+  const ADestFile: TFileName; const AAssetName, AChecksumUrl,
+  AAssetDigest: RawUtf8);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
@@ -661,6 +703,7 @@ begin
   fDestFile := ADestFile;
   fAssetName := AAssetName;
   fChecksumUrl := AChecksumUrl;
+  fAssetDigest := AAssetDigest;
   fProgressCurrent := 0;
   fProgressTotal := 0;
   fError := '';
@@ -674,19 +717,21 @@ begin
 end;
 
 procedure TUpdateDownloadThread.Execute;
+const
+  MAX_DOWNLOAD_ATTEMPTS = 5;
 var
   Params: THttpClientSocketWGet;
   Body: RawByteString;
-  Status: Integer;
-  ChecksumText, ExpectedHash, ActualHash, FetchError: RawUtf8;
+  Status, Attempt: Integer;
+  ChecksumText, ExpectedHash, ActualHash, FetchError, LastError: RawUtf8;
   DestDir: string;
+  Downloaded: Boolean;
 begin
   try
-    ExpectedHash := '';
-    if fChecksumUrl <> '' then
+    ExpectedHash := Sha256FromDigest(fAssetDigest);
+    if (ExpectedHash = '') and (fChecksumUrl <> '') then
     begin
-      Status := HttpGetText(fChecksumUrl, 'User-Agent: OpenRSAT',
-        Body, FetchError);
+      Status := HttpGetText(fChecksumUrl, '', Body, FetchError);
       if Status <> 200 then
       begin
         fError := FormatUtf8('Unable to download SHA256SUMS: %', [FetchError]);
@@ -704,22 +749,51 @@ begin
     DestDir := ExtractFileDir(fDestFile);
     if (DestDir <> '') and not DirectoryExists(DestDir) then
       ForceDirectories(DestDir);
-    if FileExists(fDestFile) then
-      DeleteFile(fDestFile);
-    if FileExists(fDestFile + '.part') then
-      DeleteFile(fDestFile + '.part');
 
-    Params.Clear;
-    Params.Resume := False;
-    Params.OnProgress := @OnDownloadProgress;
-    Params.Hasher := TStreamRedirectSha256;
-    Params.Hash := ExpectedHash;
-    Params.TimeOutSec := 600;
-    Params.WGet(fUrl, fDestFile, '', nil, 15000, 5);
-
-    if not FileExists(fDestFile) then
+    Downloaded := False;
+    LastError := '';
+    for Attempt := 1 to MAX_DOWNLOAD_ATTEMPTS do
     begin
-      fError := 'The update file was not downloaded.';
+      fProgressCurrent := 0;
+      fProgressTotal := 0;
+      if FileExists(fDestFile) then
+        DeleteFile(fDestFile);
+      if FileExists(fDestFile + '.part') then
+        DeleteFile(fDestFile + '.part');
+
+      Params.Clear;
+      Params.Resume := False;
+      Params.OnProgress := @OnDownloadProgress;
+      Params.Hasher := TStreamRedirectSha256;
+      Params.Hash := ExpectedHash;
+      Params.TimeOutSec := 600;
+      try
+        Params.WGet(fUrl, fDestFile, '', nil, 15000, 5);
+        if FileExists(fDestFile) then
+        begin
+          Downloaded := True;
+          Break;
+        end;
+        LastError := 'The update file was not downloaded.';
+      except
+        on E: Exception do
+        begin
+          LastError := E.Message;
+          if FileExists(fDestFile) then
+            DeleteFile(fDestFile);
+          if FileExists(fDestFile + '.part') then
+            DeleteFile(fDestFile + '.part');
+        end;
+      end;
+      if Attempt < MAX_DOWNLOAD_ATTEMPTS then
+        Sleep(1000 shl (Attempt - 1)); // 1s, 2s, 4s, 8s
+    end;
+
+    if not Downloaded then
+    begin
+      if LastError = '' then
+        LastError := 'The update file was not downloaded.';
+      fError := LastError;
       Exit;
     end;
 
@@ -943,7 +1017,7 @@ begin
       'OpenRSAT-update-' + string(fInfo.LatestVersion) + '.bin';
     fPhase := upDownloading;
     DownloadThread := TUpdateDownloadThread.Create(fInfo.AssetUrl,
-      fDownloadFile, fInfo.AssetName, fInfo.ChecksumUrl);
+      fDownloadFile, fInfo.AssetName, fInfo.ChecksumUrl, fInfo.AssetDigest);
     fThread := DownloadThread;
     DownloadThread.Start;
     ShowProgressForm;
