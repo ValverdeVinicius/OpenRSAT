@@ -42,9 +42,6 @@ jobs:
           - name: win64
             os: windows-latest
 
-          - name: win32
-            os: windows-latest
-
           - name: linux-x64
             os: ubuntu-22.04
 
@@ -281,9 +278,70 @@ jobs:
           name: OpenRSAT-packages-linux
           path: release/*
 
+  package-windows:
+    name: Package Windows (MSI)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    # MSI packaging failures must not block publishing the Linux release.
+    continue-on-error: true
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download win64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: OpenRSAT-win64
+          path: dist
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --tool-path "$env:RUNNER_TEMP\wix-tool" wix --version 5.0.2
+          & "$env:RUNNER_TEMP\wix-tool\wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
+
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $repo = (Get-Location).Path
+          $stage = Join-Path $env:RUNNER_TEMP 'openrsat-msi-stage'
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item 'dist/win64/OpenRSAT.exe' (Join-Path $stage 'OpenRSAT.exe')
+          Copy-Item 'LICENSE' (Join-Path $stage 'LICENSE.txt')
+          foreach ($lang in @('en', 'fr', 'pl', 'el')) {
+            $localeDir = Join-Path $stage "locale\$lang"
+            New-Item -ItemType Directory -Force -Path $localeDir | Out-Null
+            Copy-Item "languages/OpenRSAT.$lang.po" (Join-Path $localeDir 'OpenRSAT.po')
+          }
+          New-Item -ItemType Directory -Force -Path 'release' | Out-Null
+          $wix = Join-Path $env:RUNNER_TEMP 'wix-tool\wix.exe'
+          & $wix build 'packaging/windows/OpenRSAT.wxs' `
+            -arch x64 `
+            -d "Version=$version" `
+            -d "StageDir=$stage" `
+            -d "IconFile=$(Join-Path $repo 'sources\OpenRSAT.ico')" `
+            -d "LicenseRtf=$(Join-Path $repo 'packaging\windows\LICENSE.rtf')" `
+            -ext WixToolset.UI.wixext `
+            -pdbtype none `
+            -o "$repo\release\OpenRSAT-win64.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload MSI package
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenRSAT-packages-windows
+          path: release/OpenRSAT-win64.msi
+
   release:
     name: Publish release assets
-    needs: [build, package-linux]
+    needs: [build, package-linux, package-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -292,7 +350,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check if this tag is the latest version
+        id: latest
+        run: |
+          set -euo pipefail
+          LATEST_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          echo "Current tag: ${GITHUB_REF_NAME}"
+          echo "Latest tag:  ${LATEST_TAG}"
+          if [ "${LATEST_TAG}" = "${GITHUB_REF_NAME}" ]; then
+            echo "make_latest=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "make_latest=false" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -313,15 +385,8 @@ jobs:
             exit 1
           fi
 
-          # Windows binaries (optional; their failures must not block Linux)
-          for target in win64 win32; do
-            if [ -f "dist/OpenRSAT-$target/$target/OpenRSAT.exe" ]; then
-              cp "dist/OpenRSAT-$target/$target/OpenRSAT.exe" "release/OpenRSAT-$target.exe"
-            fi
-          done
-
-          # Packages (deb/rpm/dmg)
-          find dist -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \) -exec cp {} release/ \;
+          # Packages (deb/rpm/msi/dmg; Windows and macOS are optional)
+          find dist -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.dmg' \) -exec cp {} release/ \;
 
           # Portable Linux tarball, same layout as v0.4.533
           STAGE="OpenRSAT-${VERSION}-linux-x64"
@@ -357,6 +422,6 @@ jobs:
           # Publish immediately: the Linux binaries must be available in
           # /releases as soon as the tag is pushed (no manual draft step).
           draft: false
-          make_latest: true
+          make_latest: ${{ steps.latest.outputs.make_latest }}
           fail_on_unmatched_files: true
           files: release/*

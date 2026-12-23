@@ -252,6 +252,8 @@ begin
   Count := 0;
   {$IFDEF WINDOWS}
     {$IFDEF CPU64}
+  Add('OpenRSAT-win64.msi');
+  Add('OpenRSAT-windows-x64.msi');
   Add('OpenRSAT-win64.exe');
   Add('OpenRSAT-windows-x64.exe');
     {$ELSE}
@@ -559,6 +561,55 @@ begin
     [ExtractFileDir(ATarget)]);
 end;
 {$ENDIF}
+
+function PrepareMsiRestart(const ADownloaded, ATarget: TFileName;
+  out AError: RawUtf8): Boolean;
+{$IFDEF WINDOWS}
+var
+  Lines: TStringList;
+  ScriptFile: TFileName;
+  Pid: string;
+{$ENDIF}
+begin
+  result := False;
+  AError := '';
+  {$IFDEF WINDOWS}
+  Pid := IntToStr(GetCurrentProcessId);
+  Lines := TStringList.Create;
+  try
+    ScriptFile := IncludeTrailingPathDelimiter(GetTempDir) +
+      'openrsat-msi-update-' + Pid + '.cmd';
+    Lines.Add('@echo off');
+    Lines.Add(':wait');
+    Lines.Add('tasklist /FI "PID eq ' + Pid + '" 2>NUL | find "' + Pid +
+      '" >NUL');
+    Lines.Add('if not errorlevel 1 (');
+    Lines.Add('  ping -n 2 127.0.0.1 >NUL');
+    Lines.Add('  goto wait');
+    Lines.Add(')');
+    Lines.Add('msiexec.exe /i "' + ADownloaded + '" /passive /norestart');
+    Lines.Add('del /f /q "' + ADownloaded + '" >NUL 2>&1');
+    Lines.Add('start "" "' + ATarget + '"');
+    Lines.Add('exit /b 0');
+    try
+      Lines.SaveToFile(ScriptFile);
+    except
+      on E: Exception do
+      begin
+        AError := E.Message;
+        Exit;
+      end;
+    end;
+    result := RunDetachedProcess('cmd.exe', ['/c', ScriptFile]);
+    if not result then
+      AError := 'Unable to start the MSI update helper.';
+  finally
+    Lines.Free;
+  end;
+  {$ELSE}
+  AError := 'MSI updates are only supported on Windows.';
+  {$ENDIF}
+end;
 
 function PrepareRestart(const ADownloaded, ATarget: TFileName;
   out AError: RawUtf8): Boolean;
@@ -959,14 +1010,17 @@ var
 begin
   AError := '';
   TargetFile := ExpandFileName(ParamStr(0));
-  result := PrepareRestart(fDownloadFile, TargetFile, AError);
+  if SameText(ExtractFileExt(string(fInfo.AssetName)), '.msi') then
+    result := PrepareMsiRestart(fDownloadFile, TargetFile, AError)
+  else
+    result := PrepareRestart(fDownloadFile, TargetFile, AError);
 end;
 
 procedure TUpdateOperation.TimerTick(Sender: TObject);
 var
   CheckThread: TUpdateCheckThread;
   DownloadThread: TUpdateDownloadThread;
-  MessageText, Notes: string;
+  MessageText, Notes, DownloadExt: string;
   UpdateError: RawUtf8;
 begin
   if fPhase = upChecking then
@@ -1013,8 +1067,11 @@ begin
     if MessageDlg(MessageText, mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
       Exit;
 
+    DownloadExt := LowerCase(ExtractFileExt(string(fInfo.AssetName)));
+    if DownloadExt = '' then
+      DownloadExt := '.bin';
     fDownloadFile := IncludeTrailingPathDelimiter(GetTempDir) +
-      'OpenRSAT-update-' + string(fInfo.LatestVersion) + '.bin';
+      'OpenRSAT-update-' + string(fInfo.LatestVersion) + DownloadExt;
     fPhase := upDownloading;
     DownloadThread := TUpdateDownloadThread.Create(fInfo.AssetUrl,
       fDownloadFile, fInfo.AssetName, fInfo.ChecksumUrl, fInfo.AssetDigest);

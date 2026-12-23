@@ -30,8 +30,7 @@ You can follow one of those direct link:
     - intel: [fpcupdeluxe-x86_64-darwin-cocoa.zip](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/download/fpcupdeluxe-x86_64-darwin-cocoa.zip)
     - arm64: [fpcupdeluxe-aarch64-darwin-cocoa.zip](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/download/fpcupdeluxe-aarch64-darwin-cocoa.zip)
 - Windows
-    - x86: [fpcupdeluxe-i386-win32.exe](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/download/fpcupdeluxe-i386-win32.exe)
-    - x64: [fpcupdeluxe-i386-win64.exe](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/download/fpcupdeluxe-x86_64-win64.exe)
+    - x64: [fpcupdeluxe-x86_64-win64.exe](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/download/fpcupdeluxe-x86_64-win64.exe)
 
 You can find the latest release just [here](https://github.com/LongDirtyAnimAlf/fpcupdeluxe/releases/latest/).
 
@@ -132,12 +131,12 @@ If everything has been install correctly, this is the easiest part.
         /lazarus/lazarus/lazbuild --build-mode=macosx-arm64 /OpenRSAT/sources/OpenRSAT.lpi
         ```
 - Windows
-    - x86: 
-        ```bash
-        /lazarus/lazarus/lazbuild --build-mode=win32 /OpenRSAT/sources/OpenRSAT.lpi
-        ```
     - x64:
         ```bash
         /lazarus/lazarus/lazbuild --build-mode=win64 /OpenRSAT/sources/OpenRSAT.lpi
         ```
+
+The Windows release package is an x64 MSI built with WiX Toolset 5 from
+`packaging/windows/OpenRSAT.wxs`. The CI workflow builds it in the
+`package-windows` job; the old 32-bit Windows build mode has been removed.
 

@@ -163,8 +163,9 @@ release **OpenRSAT v0.4.604** em:
 Artefatos esperados:
 
 - `OpenRSAT-linux-x64` — binário Linux principal (obrigatório).
-- `OpenRSAT-win64.exe` e `OpenRSAT-win32.exe` — binários Windows (quando a
-  compilação Windows tem sucesso; falhas Windows não bloqueiam a release Linux).
+- `OpenRSAT-win64.msi` — instalador Windows x64 (quando a compilação e o
+  empacotamento Windows têm sucesso; falhas Windows não bloqueiam a release
+  Linux). O binário Windows 32 bits não é mais gerado.
 - `OpenRSAT-<versao>-linux-x64.tar.gz` — pacote portátil Linux.
 - `OpenRSAT-<versao>-amd64.deb` e `OpenRSAT-<versao>-1*.x86_64.rpm` (nomes
   gerados por `dpkg-deb`/`rpmbuild`) pelo job `package-linux`.
@@ -220,24 +221,31 @@ Observações:
 
 1. **`validate`** — compara `GITHUB_REF_NAME` sem o `v` com o valor de
    `sources/version.inc`. Se forem diferentes, falha imediatamente.
-2. **`build`** — matriz `win64`, `win32` e `linux-x64`:
+2. **`build`** — matriz `win64` e `linux-x64` (o alvo `win32` foi removido):
    - faz checkout com submódulos;
    - baixa e extrai o `mormot2static.7z` para `submodules/mORMot2/static`;
    - instala FPC/Lazarus e vincula os pacotes `.lpk`;
    - executa `lazbuild --build-mode=<target> sources/OpenRSAT.lpi`;
    - publica o artifact `OpenRSAT-<target>`.
-   - `linux-x64` é obrigatório; falhas em `win32`/`win64` têm
+   - `linux-x64` é obrigatório; falhas em `win64` têm
      `continue-on-error: true`.
 3. **`package-linux`** — baixa o binário `linux-x64` e executa
    `packaging/linux/deb/build.sh` e `packaging/linux/rpm/build.sh` com a versão
    extraída da tag (`${GITHUB_REF_NAME#v}`).
-4. **`release`** — baixa todos os artifacts, monta o tarball portátil Linux,
-   gera `SHA256SUMS` e cria/atualiza o GitHub Release com
-   `softprops/action-gh-release`, já publicado (`draft: false`) e marcado como
-   latest (`make_latest: true`).
+4. **`package-windows`** — baixa o binário `win64`, instala o WiX Toolset 5,
+   monta o instalador `OpenRSAT-win64.msi` a partir de
+   `packaging/windows/OpenRSAT.wxs` (incluindo o executável, licença,
+   traduções e atalho no menu Iniciar) e publica o artifact
+   `OpenRSAT-packages-windows`.
+5. **`release`** — baixa todos os artifacts, monta o tarball portátil Linux,
+   copia `.deb`, `.rpm`, `.msi` e `.dmg` disponíveis, gera `SHA256SUMS` e
+   cria/atualiza o GitHub Release com `softprops/action-gh-release`, já
+   publicado (`draft: false`) e com `make_latest` calculado pela tag mais
+   recente.
 
-Os jobs `package-linux` e `release` só rodam quando a referência é uma tag
-`refs/tags/v*`.
+Os jobs `package-linux`, `package-windows` e `release` só rodam quando a
+referência é uma tag `refs/tags/v*`. O instalador MSI também é o asset usado
+pelo auto-update do OpenRSAT no Windows.
 
 ---
 
@@ -298,18 +306,41 @@ Para disparar manualmente:
 gh workflow run build.yml --ref v0.4.604
 ```
 
-### O release foi criado, mas falta o `.exe` do Windows
+### O release foi criado, mas falta o `.msi` do Windows
 
-Isso é esperado quando o build Windows falhou, pois `win32`/`win64` usam
-`continue-on-error: true` para não bloquear o release Linux. Verifique os logs
-dos jobs Windows na aba Actions e, se necessário, corrija e publique uma nova
+Isso é esperado quando o build ou o empacotamento Windows falhou, pois
+`win64` e `package-windows` usam `continue-on-error: true` para não bloquear o
+release Linux. Verifique os logs dos jobs Windows (`win64` e
+`package-windows`) na aba Actions e, se necessário, corrija e publique uma nova
 versão.
 
 ### O release não aparece no GitHub
 
-O job `release` só roda para tags `v*` e depende de `build` e
-`package-linux`. Confirme se esses jobs passaram e se o workflow tem permissão
-`contents: write` (já declarada em `build.yml`).
+O job `release` só roda para tags `v*` e depende de `build`, `package-linux`
+e `package-windows`. Confirme se esses jobs passaram e se o workflow tem
+permissão `contents: write` (já declarada em `build.yml`).
+
+A tag é criada imediatamente pelo `auto-release.yml`, mas o GitHub Release só é
+publicado ao final do `build.yml` (normalmente entre 6 e 8 minutos após o push,
+pois inclui instalação do FPC/Lazarus, compilação e empacotamento). Enquanto a
+execução estiver `in_progress`, o release ainda não existe. Acompanhe com:
+
+```bash
+gh run list --workflow=build.yml --limit 5
+gh run watch
+```
+
+### O release "Latest" aponta para uma versão antiga
+
+O job `release` só marca `make_latest=true` quando a tag compilada é a maior
+tag `v*` existente (`git tag --list 'v*' --sort=-v:refname`). Assim, se o build
+de uma tag antiga terminar depois de um build mais novo, ele é publicado, mas
+não sobrescreve o "Latest" do GitHub. Se o "Latest" ficar incorreto após uma
+mudança de tag manual, rode:
+
+```bash
+gh release edit v0.4.604 --latest
+```
 
 ---
 

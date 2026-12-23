@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="OpenRSAT"
+           Manufacturer="Tranquil IT"
+           Version="$(var.Version)"
+           UpgradeCode="00598442-B544-4E7E-9594-C3C66ED2F9CA"
+           Scope="perMachine"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="OpenRSAT by Tranquil IT" Manufacturer="Tranquil IT" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenRSAT is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="OpenRSAT.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="OpenRSAT.ico" />
+    <Property Id="ARPHELPLINK" Value="https://www.tranquil.it/openrsat/" />
+    <Property Id="ARPURLINFOABOUT" Value="https://www.tranquil.it/openrsat/" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+
+    <Feature Id="ProductFeature" Title="OpenRSAT" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="OpenRSAT">
+        <Directory Id="LOCALEFOLDER" Name="locale">
+          <Directory Id="LOCALEEN" Name="en" />
+          <Directory Id="LOCALEFR" Name="fr" />
+          <Directory Id="LOCALEPL" Name="pl" />
+          <Directory Id="LOCALEEL" Name="el" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="OpenRSAT" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="ProductComponents">
+      <Component Id="OpenRSATExe" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="OpenRSATExe" Source="$(var.StageDir)\OpenRSAT.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Name="OpenRSAT" WorkingDirectory="INSTALLFOLDER" Icon="OpenRSAT.ico" Advertise="yes" />
+        </File>
+      </Component>
+      <Component Id="LicenseFile" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="LicenseTxt" Source="$(var.StageDir)\LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="LocaleEn" Directory="LOCALEEN" Guid="*">
+        <File Id="LocaleEnPo" Source="$(var.StageDir)\locale\en\OpenRSAT.po" KeyPath="yes" />
+      </Component>
+      <Component Id="LocaleFr" Directory="LOCALEFR" Guid="*">
+        <File Id="LocaleFrPo" Source="$(var.StageDir)\locale\fr\OpenRSAT.po" KeyPath="yes" />
+      </Component>
+      <Component Id="LocalePl" Directory="LOCALEPL" Guid="*">
+        <File Id="LocalePlPo" Source="$(var.StageDir)\locale\pl\OpenRSAT.po" KeyPath="yes" />
+      </Component>
+      <Component Id="LocaleEl" Directory="LOCALEEL" Guid="*">
+        <File Id="LocaleElPo" Source="$(var.StageDir)\locale\el\OpenRSAT.po" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+</Wix>
