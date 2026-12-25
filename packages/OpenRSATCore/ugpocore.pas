@@ -225,6 +225,10 @@ function GetDomainNameFromDN(const ADomainDN: RawUtf8): RawUtf8;
 /// name (e.g. cn={GUID},CN=Policies,CN=System,DC=openrsat,DC=lan).
 function GetDomainDNFromGPODN(const AGPODN: RawUtf8): RawUtf8;
 
+/// Build the UNC path of a GPO template in the SYSVOL share
+/// (e.g. \\example.com\SysVol\example.com\Policies\{GUID}).
+function GetGPOFileSysPath(const ADomainName, AGPCName: RawUtf8): RawUtf8;
+
 /// Return True when the attribute is part of the known GPC attribute catalog.
 function IsKnownGPOAttribute(const AAttributeName: RawUtf8): Boolean;
 
@@ -445,6 +449,12 @@ begin
   result := FormatUtf8('%,%', [GPO_POLICIES_DN, ADomainDN]);
 end;
 
+function GetGPOFileSysPath(const ADomainName, AGPCName: RawUtf8): RawUtf8;
+begin
+  result := FormatUtf8('\\%\%\%\Policies\%',
+    [ADomainName, 'SysVol', ADomainName, AGPCName]);
+end;
+
 function TGPOLogic.NewGPCName: RawUtf8;
 var
   Guid: TGuid;
@@ -534,8 +544,7 @@ begin
     Attributes.Add(GPO_ATTR_DISPLAYNAME, ADisplayName);
 
     DomainName := GetDomainName;
-    Attributes.AddFmt(GPO_ATTR_FILESYSPATH, '\\%\%\Policies\%',
-      [DomainName, DomainName, GPCName]);
+    Attributes.Add(GPO_ATTR_FILESYSPATH, GetGPOFileSysPath(DomainName, GPCName));
 
     Attributes.Add(GPO_ATTR_VERSIONNUMBER, '0');
     Attributes.AddFmt(GPO_ATTR_FUNCTIONALITYVERSION, '%',
@@ -617,8 +626,7 @@ begin
     Attributes.Add(GPO_ATTR_DISPLAYNAME, ANewDisplayName);
 
     DomainName := GetDomainName;
-    Attributes.AddFmt(GPO_ATTR_FILESYSPATH, '\\%\%\Policies\%',
-      [DomainName, DomainName, GPCName]);
+    Attributes.Add(GPO_ATTR_FILESYSPATH, GetGPOFileSysPath(DomainName, GPCName));
 
     // Copy the configuration attributes that make sense on the copy.
     Attributes.Add(GPO_ATTR_VERSIONNUMBER, '0');

@@ -25,15 +25,16 @@ const
   REG_MULTI_SZ = 7;
   REG_QWORD = 11;
 
-  // REGF record types
-  REGDF_END = $00;
-  REGDF_KEY = $6C;   // 'l'
-  REGDF_VALUE = $76; // 'v'
+  // [MS-GPREG] Registry Policy file records: the markers are stored as
+  // UTF-16LE characters, i.e. two bytes (low byte first).
+  REGDF_MARK_KEY = $005B;   // '['
+  REGDF_MARK_VALUE = $003B; // ';'
+  REGDF_MARK_END = $005D;   // ']'
 
-  // Header layout of a Registry.pol file
-  REGDF_HEADER_SIZE = 24;
-  REGDF_HEADER_SIGNATURE = 'PRegf';
-  REGDF_HEADER_MACHINE_OFFSET = 12;
+  // Header layout of a Registry.pol file: "PReg" + DWORD version 1.
+  REGDF_HEADER_SIZE = 8;
+  REGDF_HEADER_SIGNATURE = 'PReg';
+  REGDF_HEADER_VERSION = 1;
 
 type
 
@@ -546,7 +547,7 @@ begin
   result := Current;
 end;
 
-{ REGF binary reading/writing }
+{ [MS-GPREG] binary reading/writing }
 
 // All offsets below are 0-based byte positions. RawByteString indexing is
 // 1-based, hence the systematic AOffset + 1 in string accesses.
@@ -565,236 +566,168 @@ begin
     (Cardinal(Ord(ABytes[AOffset + 4])) shl 24);
 end;
 
-/// Read a UTF-16LE null-terminated string at AOffset. Returns the text and
-/// the number of bytes consumed (including the null terminator).
-function ReadUtf16Z(const ABytes: RawByteString; AOffset, AMaxBytes: Integer;
-  out AText: RawUtf8; out AConsumed: Integer): Boolean;
+procedure AppendWordLE(var AOutput: RawByteString; AValue: Word);
+begin
+  AOutput := AOutput + AnsiChar(AValue and $FF) +
+    AnsiChar((AValue shr 8) and $FF);
+end;
+
+procedure AppendDWordLE(var AOutput: RawByteString; AValue: Cardinal);
+begin
+  AOutput := AOutput + AnsiChar(AValue and $FF) +
+    AnsiChar((AValue shr 8) and $FF) +
+    AnsiChar((AValue shr 16) and $FF) +
+    AnsiChar((AValue shr 24) and $FF);
+end;
+
+/// Read a UTF-16LE null-terminated string at AOffset. Advances AOffset past
+/// the null terminator. Returns False when no terminator is found.
+function ReadUtf16Z(const ABytes: RawByteString; var AOffset, ALimit: Integer;
+  out AText: RawUtf8): Boolean;
 var
-  i: Integer;
+  Start, i: Integer;
 begin
   result := False;
   AText := '';
-  AConsumed := 0;
-
-  // Scan UTF-16LE characters (2 bytes each). Stepping by 2 is mandatory,
-  // otherwise the zero high byte of a character would match a null pair.
+  Start := AOffset;
   i := AOffset;
-  while (i + 1 < AOffset + AMaxBytes) do
+  while (i + 1 < ALimit) do
   begin
     if (Ord(ABytes[i + 1]) = 0) and (Ord(ABytes[i + 2]) = 0) then
     begin
-      AText := Utf16LeToUtf8(Copy(ABytes, AOffset + 1, i - AOffset));
-      AConsumed := i - AOffset + 2;
+      AText := Utf16LeToUtf8(Copy(ABytes, Start + 1, i - Start));
+      Inc(i, 2);
+      AOffset := i;
       Exit(True);
     end;
     Inc(i, 2);
   end;
 end;
 
+procedure ExpectRegPolMarker(const ABytes: RawByteString; var AOffset: Integer;
+  AMarker: Word; const AName: RawUtf8);
+begin
+  if (AOffset + 2 > Length(ABytes)) then
+    raise EGPOException.Create('Invalid Registry.pol: truncated % record', [AName]);
+  if (ReadWordLE(ABytes, AOffset) <> AMarker) then
+    raise EGPOException.Create('Invalid Registry.pol: expected % marker', [AName]);
+  Inc(AOffset, 2);
+end;
+
 class function TGPRegPol.LoadFromBytes(const ABytes: RawByteString): TGPRegPol;
-
-  function ParseKey(AOffset, AMaxBytes: Integer;
-    const AParentPath: RawUtf8): TGPRegPolKey;
-  var
-    RecordSize: Word;
-    KeyName, FullPath, Text: RawUtf8;
-    Consumed, Pos, KeyEnd: Integer;
-    ValueName: RawUtf8;
-    ValueType, ValueSize: Cardinal;
-    BType: Byte;
-  begin
-    result := nil;
-
-    if (AMaxBytes < 3) then
-      raise EGPOException.Create('Invalid Registry.pol: truncated key record', []);
-
-    BType := Ord(ABytes[AOffset + 1]);
-    if (BType <> REGDF_KEY) then
-      raise EGPOException.Create('Invalid Registry.pol: expected a key record', []);
-
-    RecordSize := ReadWordLE(ABytes, AOffset + 1);
-    if (RecordSize < 3) or (RecordSize > AMaxBytes) then
-      raise EGPOException.Create('Invalid Registry.pol: invalid key record size', []);
-
-    if not ReadUtf16Z(ABytes, AOffset + 3, RecordSize - 3, KeyName, Consumed) then
-      raise EGPOException.Create('Invalid Registry.pol: unterminated key name', []);
-
-    if (AParentPath <> '') then
-      FullPath := AParentPath + '\' + KeyName
-    else
-      FullPath := KeyName;
-
-    result := TGPRegPolKey.Create(FullPath);
-    KeyEnd := AOffset + RecordSize;
-    Pos := AOffset + 3 + Consumed;
-
-    while (Pos < KeyEnd) do
-    begin
-      BType := Ord(ABytes[Pos + 1]);
-      case BType of
-        REGDF_END:
-        begin
-          Inc(Pos, 3);
-        end;
-        REGDF_VALUE:
-        begin
-          if (KeyEnd - Pos < 3) then
-            raise EGPOException.Create('Invalid Registry.pol: truncated value record', []);
-          ValueSize := ReadWordLE(ABytes, Pos + 1);
-          if (ValueSize < 3) or (Pos + ValueSize > KeyEnd) then
-            raise EGPOException.Create('Invalid Registry.pol: invalid value record size', []);
-
-          if not ReadUtf16Z(ABytes, Pos + 3, ValueSize - 3, ValueName, Consumed) then
-            raise EGPOException.Create('Invalid Registry.pol: unterminated value name', []);
-
-          if (Pos + 3 + Consumed + 8 > Pos + ValueSize) then
-            raise EGPOException.Create('Invalid Registry.pol: truncated value data', []);
-
-          ValueType := ReadDWordLE(ABytes, Pos + 3 + Consumed);
-          ValueSize := ReadDWordLE(ABytes, Pos + 3 + Consumed + 4);
-
-          if (Pos + 3 + Consumed + 8 + Integer(ValueSize) > Pos + Integer(RecordSize)) then
-            raise EGPOException.Create('Invalid Registry.pol: value data out of bounds', []);
-
-          SetLength(result.fValues, Length(result.fValues) + 1);
-          result.fValues[High(result.fValues)] := TGPRegPolValue.Create(
-            ValueName, ValueType,
-            Copy(ABytes, Pos + 4 + Consumed + 8, ValueSize));
-
-          Inc(Pos, 3 + Consumed + 8 + Integer(ValueSize));
-        end;
-        REGDF_KEY:
-        begin
-          SetLength(result.fSubKeys, Length(result.fSubKeys) + 1);
-          result.fSubKeys[High(result.fSubKeys)] :=
-            ParseKey(Pos, KeyEnd - Pos, FullPath);
-          Inc(Pos, ReadWordLE(ABytes, Pos + 1));
-        end;
-        else
-          raise EGPOException.Create('Invalid Registry.pol: unknown record type %',
-            [BType]);
-      end;
-    end;
-  end;
-
 var
-  Pos: Integer;
-  BType: Byte;
+  Pos, Limit: Integer;
+  KeyPath, ValueName: RawUtf8;
+  ValueType, ValueSize: Cardinal;
+  Data: RawByteString;
+  Key: TGPRegPolKey;
 begin
   result := TGPRegPol.Create;
 
   if (Length(ABytes) < REGDF_HEADER_SIZE) then
     raise EGPOException.Create('Invalid Registry.pol: file too short', []);
 
-  if (Copy(ABytes, 1, 5) <> REGDF_HEADER_SIGNATURE) then
+  if (Copy(ABytes, 1, 4) <> REGDF_HEADER_SIGNATURE) then
     raise EGPOException.Create('Invalid Registry.pol: bad signature', []);
 
-  result.fMachine := (ReadDWordLE(ABytes, REGDF_HEADER_MACHINE_OFFSET) <> 0);
+  if (ReadDWordLE(ABytes, 4) <> REGDF_HEADER_VERSION) then
+    raise EGPOException.Create('Invalid Registry.pol: unsupported version %',
+      [ReadDWordLE(ABytes, 4)]);
 
   Pos := REGDF_HEADER_SIZE;
-  while (Pos < Length(ABytes)) do
+  Limit := Length(ABytes);
+  while (Pos < Limit) do
   begin
-    BType := Ord(ABytes[Pos + 1]);
-    case BType of
-      REGDF_END:
-        Inc(Pos, 3);
-      REGDF_KEY:
-      begin
-        SetLength(result.fRootKeys, Length(result.fRootKeys) + 1);
-        result.fRootKeys[High(result.fRootKeys)] :=
-          ParseKey(Pos, Length(ABytes) - Pos, '');
-        Inc(Pos, ReadWordLE(ABytes, Pos + 1));
-      end;
-      else
-        raise EGPOException.Create('Invalid Registry.pol: unknown top-level record type %',
-          [BType]);
-    end;
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_KEY, 'key');
+    if not ReadUtf16Z(ABytes, Pos, Limit, KeyPath) then
+      raise EGPOException.Create('Invalid Registry.pol: unterminated key name', []);
+
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_VALUE, 'value');
+    if not ReadUtf16Z(ABytes, Pos, Limit, ValueName) then
+      raise EGPOException.Create('Invalid Registry.pol: unterminated value name', []);
+
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_VALUE, 'type');
+    if (Pos + 4 > Limit) then
+      raise EGPOException.Create('Invalid Registry.pol: truncated value type', []);
+    ValueType := ReadDWordLE(ABytes, Pos);
+    Inc(Pos, 4);
+
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_VALUE, 'size');
+    if (Pos + 4 > Limit) then
+      raise EGPOException.Create('Invalid Registry.pol: truncated value size', []);
+    ValueSize := ReadDWordLE(ABytes, Pos);
+    Inc(Pos, 4);
+
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_VALUE, 'data');
+    if (ValueSize > Cardinal(Limit - Pos)) then
+      raise EGPOException.Create('Invalid Registry.pol: value data out of bounds', []);
+    Data := Copy(ABytes, Pos + 1, ValueSize);
+    Inc(Pos, ValueSize);
+
+    ExpectRegPolMarker(ABytes, Pos, REGDF_MARK_END, 'end');
+
+    if (KeyPath = '') then
+      raise EGPOException.Create('Invalid Registry.pol: empty key name', []);
+    Key := result.AddKey(KeyPath);
+    if not Assigned(Key) then
+      raise EGPOException.Create('Invalid Registry.pol: unable to add key', []);
+    if (ValueName <> '') then
+      Key.SetValueData(ValueName, ValueType, Data);
   end;
 end;
 
 function TGPRegPol.SaveToBytes: RawByteString;
-  procedure WriteWord(var ABytes: RawByteString; AOffset: Integer; AValue: Word);
+
+  procedure AppendInstruction(const AKeyPath, AValueName: RawUtf8;
+    AType: Cardinal; const AData: RawByteString);
   begin
-    ABytes[AOffset + 1] := AnsiChar(AValue and $FF);
-    ABytes[AOffset + 2] := AnsiChar((AValue shr 8) and $FF);
+    AppendWordLE(result, REGDF_MARK_KEY);
+    result := result + Utf8ToUtf16Le(AKeyPath + #0);
+    AppendWordLE(result, REGDF_MARK_VALUE);
+    result := result + Utf8ToUtf16Le(AValueName + #0);
+    AppendWordLE(result, REGDF_MARK_VALUE);
+    AppendDWordLE(result, AType);
+    AppendWordLE(result, REGDF_MARK_VALUE);
+    AppendDWordLE(result, Length(AData));
+    AppendWordLE(result, REGDF_MARK_VALUE);
+    result := result + AData;
+    AppendWordLE(result, REGDF_MARK_END);
   end;
 
-  function SerializeKey(const AKey: TGPRegPolKey): RawByteString;
+  procedure EmitKey(const AKey: TGPRegPolKey);
   var
-    NameBytes, Children, Child: RawByteString;
     i: Integer;
     Value: TGPRegPolValue;
-    ValueNameBytes, ValueData: RawByteString;
-    ValueRecord: RawByteString;
+    ValueData: RawByteString;
   begin
-    NameBytes := Utf8ToUtf16Le(AKey.GetName + #0);
-    Children := '';
-
     for i := 0 to High(AKey.fValues) do
     begin
       Value := AKey.fValues[i];
-      ValueNameBytes := Utf8ToUtf16Le(Value.fName + #0);
       case Value.fValueType of
         REG_SZ, REG_EXPAND_SZ:
-          // Windows stores string values as null-terminated UTF-16LE.
+          // Windows stores string values as null-terminated UTF-16LE and
+          // includes the null terminator in the size field.
           ValueData := Utf8ToUtf16Le(Value.AsString + #0);
         REG_MULTI_SZ:
           ValueData := Utf8MultiToUtf16Le(Value.AsString);
         else
           ValueData := Value.fData;
       end;
-      ValueRecord := #$76 + #0#0 + ValueNameBytes +
-        AnsiChar(Value.fValueType and $FF) +
-        AnsiChar((Value.fValueType shr 8) and $FF) +
-        AnsiChar((Value.fValueType shr 16) and $FF) +
-        AnsiChar((Value.fValueType shr 24) and $FF) +
-        AnsiChar(Length(ValueData) and $FF) +
-        AnsiChar((Length(ValueData) shr 8) and $FF) +
-        AnsiChar((Length(ValueData) shr 16) and $FF) +
-        AnsiChar((Length(ValueData) shr 24) and $FF) +
-        ValueData;
-      WriteWord(ValueRecord, 1, 3 + Length(ValueNameBytes) + 8 + Length(ValueData));
-      Children := Children + ValueRecord;
+      AppendInstruction(AKey.fPath, Value.fName, Value.fValueType, ValueData);
     end;
 
     for i := 0 to High(AKey.fSubKeys) do
-      Children := Children + SerializeKey(AKey.fSubKeys[i]);
-
-    // REGDF_END record
-    Children := Children + #0 + #3 + #0;
-
-    result := #$6C + #0#0 + NameBytes + Children;
-    WriteWord(result, 1, 3 + Length(NameBytes) + Length(Children));
-  end;
-
-  procedure WriteDWord(var ABytes: RawByteString; AOffset: Integer; AValue: Cardinal);
-  begin
-    ABytes[AOffset + 1] := AnsiChar(AValue and $FF);
-    ABytes[AOffset + 2] := AnsiChar((AValue shr 8) and $FF);
-    ABytes[AOffset + 3] := AnsiChar((AValue shr 16) and $FF);
-    ABytes[AOffset + 4] := AnsiChar((AValue shr 24) and $FF);
+      EmitKey(AKey.fSubKeys[i]);
   end;
 
 var
   i: Integer;
-  KeyBytes: RawByteString;
 begin
-  // 24-byte REGF header.
-  result := REGDF_HEADER_SIGNATURE + #0 +
-    #1 + #1 +           // major, minor version
-    #0 + #0 +           // flags
-    #0 + #0 +           // reserved
-    #0 + #0 + #0 + #0 + // machine (patched below)
-    #0 + #0 + #0 + #0 + // reserved
-    #0 + #0 + #0 + #0;  // reserved
-
-  WriteDWord(result, REGDF_HEADER_MACHINE_OFFSET, Ord(fMachine));
+  // 8-byte header: "PReg" signature followed by the DWORD version 1.
+  result := REGDF_HEADER_SIGNATURE + #1#0#0#0;
 
   for i := 0 to High(fRootKeys) do
-  begin
-    KeyBytes := SerializeKey(fRootKeys[i]);
-    result := result + KeyBytes;
-  end;
+    EmitKey(fRootKeys[i]);
 end;
 
 end.

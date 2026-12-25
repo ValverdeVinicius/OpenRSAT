@@ -659,8 +659,17 @@ begin
       'PolicyDefinitions';
     if ADMXPathHasTemplates(CachedPath) then
       APath := CachedPath
-    else if fGPT.FetchPolicyDefinitions(FetchDirectory, CachedPath) then
-      APath := CachedPath;
+    else
+    begin
+      // Older downloads extracted the SYSVOL path as
+      // <domain>\Policies\PolicyDefinitions, so look for it recursively
+      // before fetching the whole Central Store again.
+      CachedPath := FindPolicyDefinitionsDirectory(FetchDirectory);
+      if (CachedPath <> '') then
+        APath := CachedPath
+      else if fGPT.FetchPolicyDefinitions(FetchDirectory, CachedPath) then
+        APath := CachedPath;
+    end;
   end;
 
   if not ADMXPathHasTemplates(APath) then

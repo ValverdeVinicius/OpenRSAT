@@ -43,6 +43,7 @@ type
     procedure GetDomainNameFromDN_Invalid;
     procedure GetDomainDNFromGPODN_Valid;
     procedure GetDomainDNFromGPODN_Invalid;
+    procedure GetGPOFileSysPath_Valid;
     procedure CountOccurrences_Valid;
     procedure CountOccurrences_EmptyPattern;
     procedure GPOExtensionsCount_Empty;
@@ -305,6 +306,13 @@ begin
   CheckEqual(GetDomainDNFromGPODN('CN=Policies,CN=System'), '');
 end;
 
+procedure TUnitTestGPOCore.GetGPOFileSysPath_Valid;
+begin
+  CheckEqual(GetGPOFileSysPath('example.com',
+    '{31B2F340-016D-11D2-945F-00C04FB984F9}'),
+    '\\example.com\SysVol\example.com\Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}');
+end;
+
 procedure TUnitTestGPOCore.CountOccurrences_Valid;
 begin
   CheckEqual(CountOccurrences('ababab', 'ab'), 3);
@@ -474,27 +482,32 @@ begin
     Move(W[1], result[1], Length(W) * 2);
 end;
 
+function DWordLE(AValue: Cardinal): RawByteString;
+begin
+  result := AnsiChar(AValue and $FF) +
+    AnsiChar((AValue shr 8) and $FF) +
+    AnsiChar((AValue shr 16) and $FF) +
+    AnsiChar((AValue shr 24) and $FF);
+end;
+
+function RegPolRecord(const AKey, AValueName: RawUtf8;
+  AValueType: Cardinal; const AData: RawByteString): RawByteString;
+begin
+  // [Key;Value;Type;Size;Data] with UTF-16LE markers/names and 32-bit LE
+  // type and size fields, as specified by [MS-GPREG].
+  result := '['#0 + Utf16(AKey) + #0#0 +
+    ';'#0 + Utf16(AValueName) + #0#0 +
+    ';'#0 + DWordLE(AValueType) +
+    ';'#0 + DWordLE(Length(AData)) +
+    ';'#0 + AData + ']'#0;
+end;
+
 function BuildSampleRegPol: RawByteString;
 begin
-  // 24-byte REGF header: PRegf, 0, 1, 1, flags, reserved, machine=0, reserved.
-  // Nested key records, as written by the GPMC:
-  //   Software (size 95 = 0x5F)
-  //     Policies (size 71 = 0x47)
-  //       Test (size 47 = 0x2F)
-  //         Enabled = REG_DWORD 1 (value record, size 31 = 0x1F)
-  result := 'PRegf' + #0 + #1 + #1 + #0#0 + #0#0 + #0#0#0#0 +
-    #0#0#0#0 + #0#0#0#0 +
-    // Key "Software": 3 + 18 + 71 + 3 = 95
-    #$6C + #$5F#$00 + Utf16('Software') + #0#0 +
-    // Key "Policies": 3 + 18 + 47 + 3 = 71
-    #$6C + #$47#$00 + Utf16('Policies') + #0#0 +
-    // Key "Test": 3 + 10 + 31 + 3 = 47
-    #$6C + #$2F#$00 + Utf16('Test') + #0#0 +
-    // Value "Enabled" = REG_DWORD 1: 3 + 16 + 4 + 4 + 4 = 31
-    #$76 + #$1F#$00 + Utf16('Enabled') + #0#0 +
-    #$04#$00#$00#$00 + #$04#$00#$00#$00 + #$01#$00#$00#$00 +
-    // END records
-    #$00#$03#$00 + #$00#$03#$00 + #$00#$03#$00;
+  // Real Registry.pol layout: "PReg" + version 1, then flat instructions.
+  result := 'PReg' + DWordLE(1) +
+    RegPolRecord('Software\Policies\Test', 'Enabled', REG_DWORD,
+      DWordLE(1));
 end;
 
 procedure TUnitTestGPOCore.RegPol_LoadValid;
@@ -539,7 +552,7 @@ var
 begin
   RaisedException := False;
   try
-    TGPRegPol.LoadFromBytes('PRegf' + #0 + #1).Free;
+    TGPRegPol.LoadFromBytes('PReg' + DWordLE(1) + '['#0).Free;
   except
     on E: EGPOException do
       RaisedException := True;
@@ -584,7 +597,6 @@ begin
 
     Pol.AddKey('Software\Policies\New').SetStringValue('Text', 'World');
 
-    Pol.Machine := True;
     Bytes := Pol.SaveToBytes;
   finally
     Pol.Free;
@@ -592,8 +604,6 @@ begin
 
   Pol := TGPRegPol.LoadFromBytes(Bytes);
   try
-    Check(Pol.Machine, 'Machine flag should be saved');
-
     Key := Pol.FindKey('Software\Policies\Test\Sub');
     Check(Assigned(Key), 'Sub key should be found');
     CheckEqual(Key.GetValue('Enabled').AsDWord, 2);
@@ -627,19 +637,10 @@ begin
   OLA_UNICODE[3] := WideChar($00E1);
   OLA_UTF8 := SynUnicodeToUtf8(OLA_UNICODE);
   // Windows-written Registry.pol: string values are stored as UTF-16LE.
-  //   Key "Software" (size 98 = 0x62)
-  //     Value "Name"  = REG_SZ 'Olá'       (size 29 = 0x1D)
-  //     Value "Paths" = REG_MULTI_SZ       (size 45 = 0x2D)
-  Bytes := 'PRegf' + #0 + #1 + #1 + #0#0 + #0#0 + #0#0#0#0 +
-    #0#0#0#0 + #0#0#0#0 +
-    #$6C + #$62#$00 + Utf16('Software') + #0#0 +
-    #$76 + #$1D#$00 + Utf16('Name') + #0#0 +
-    #$01#$00#$00#$00 + #$08#$00#$00#$00 +
-    'O'#0'l'#0 + AnsiChar($E1) + #0 + #0#0 +
-    #$76 + #$2D#$00 + Utf16('Paths') + #0#0 +
-    #$07#$00#$00#$00 + #$16#$00#$00#$00 +
-    Utf16('C:\a') + #0#0 + Utf16('D:\b') + #0#0#0#0 +
-    #$00#$03#$00;
+  Bytes := 'PReg' + DWordLE(1) +
+    RegPolRecord('Software', 'Name', REG_SZ, Utf16(OLA_UTF8) + #0#0) +
+    RegPolRecord('Software', 'Paths', REG_MULTI_SZ,
+      Utf16('C:\a') + #0#0 + Utf16('D:\b') + #0#0#0#0);
 
   Pol := TGPRegPol.LoadFromBytes(Bytes);
   try

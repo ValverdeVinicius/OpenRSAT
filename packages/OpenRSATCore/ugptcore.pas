@@ -146,6 +146,10 @@ type
 /// Relative path of the Registry.pol of a side (User or Machine).
 function GetRegistryPolPath(AUserSide: Boolean): RawUtf8;
 
+/// Find a directory containing at least one *.admx file under ARoot
+/// (including ARoot itself). Returns '' when none is found.
+function FindPolicyDefinitionsDirectory(const ARoot: RawUtf8): RawUtf8;
+
 /// Parse the output of the smbclient "recurse; ls" command into file entries.
 function ParseSmbListOutput(const AOutput: RawUtf8): TGPTFileInfoDynArray;
 
@@ -544,6 +548,62 @@ begin
   result := '';
 end;
 
+function DirectoryHasADMX(const ADirectory: RawUtf8): Boolean;
+var
+  Rec: TSearchRec;
+begin
+  result := False;
+  if (ADirectory = '') or not DirectoryExists(string(ADirectory)) then
+    Exit;
+  if (FindFirst(IncludeTrailingPathDelimiter(string(ADirectory)) + '*.admx',
+    faAnyFile, Rec) = 0) then
+  begin
+    result := (Rec.Name <> '.') and (Rec.Name <> '..');
+    SysUtils.FindClose(Rec);
+  end;
+end;
+
+function FindPolicyDefinitionsDirectory(const ARoot: RawUtf8): RawUtf8;
+
+  function Scan(const ADirectory: RawUtf8; ADepth: Integer): RawUtf8;
+  var
+    Rec: TSearchRec;
+    SubDir: RawUtf8;
+  begin
+    result := '';
+    if not DirectoryExists(string(ADirectory)) then
+      Exit;
+    if DirectoryHasADMX(ADirectory) then
+      Exit(ADirectory);
+    if (ADepth <= 0) then
+      Exit;
+    if (FindFirst(IncludeTrailingPathDelimiter(string(ADirectory)) + '*',
+      faDirectory, Rec) = 0) then
+    try
+      repeat
+        if (Rec.Name = '.') or (Rec.Name = '..') then
+          Continue;
+        if ((Rec.Attr and faDirectory) <> 0) then
+        begin
+          SubDir := IncludeTrailingPathDelimiter(ADirectory) +
+            RawUtf8(Rec.Name);
+          result := Scan(SubDir, ADepth - 1);
+          if (result <> '') then
+            Exit;
+        end;
+      until (FindNext(Rec) <> 0);
+    finally
+      SysUtils.FindClose(Rec);
+    end;
+  end;
+
+begin
+  result := '';
+  if (ARoot = '') then
+    Exit;
+  result := Scan(IncludeTrailingPathDelimiter(ARoot), 6);
+end;
+
 function TGPTCore.RunSmbClient(const AShareUrl, ACommand: RawUtf8;
   out AOutput: RawUtf8; AOptional: Boolean): Boolean;
 
@@ -591,6 +651,8 @@ begin
   try
     Process.Executable := ExePath;
     Process.Parameters.Add(AShareUrl);
+    Process.Parameters.Add('-t');
+    Process.Parameters.Add('5');
     if UseKerberos then
     begin
       // Kerberos SSO: use the ticket of the current user (kinit).
@@ -608,6 +670,9 @@ begin
 
     try
       Process.Execute;
+      // Give smbclient an immediate EOF on stdin: if it ever prompts for a
+      // password, it must fail instead of blocking the loader thread forever.
+      Process.CloseInput;
       OutputStream.CopyFrom(Process.Output, 0);
       Process.WaitOnExit;
     except
@@ -963,6 +1028,7 @@ begin
 
   try
     APol := TGPRegPol.LoadFromBytes(Content);
+    APol.Machine := not AUserSide;
   except
     on E: EGPOException do
     begin
@@ -998,8 +1064,7 @@ function TGPTCore.FetchPolicyDefinitions(const ADestination: RawUtf8;
 var
   ExePath, ShareUrl, Credentials, RemoteDirectory, TarFile: RawUtf8;
   UseKerberos: Boolean;
-  TarOutput, ExtractOutput, Candidate: RawUtf8;
-  SearchRec: TSearchRec;
+  TarOutput, ExtractOutput: RawUtf8;
 
   function RunTool(const AExe: RawUtf8; const AParams: array of RawUtf8;
     out AOutput: RawUtf8): Boolean;
@@ -1020,6 +1085,7 @@ var
       Process.ShowWindow := swoHIDE;
       try
         Process.Execute;
+        Process.CloseInput;
         Stream.CopyFrom(Process.Output, 0);
         Process.WaitOnExit;
       except
@@ -1037,18 +1103,6 @@ var
     end;
   end;
 
-  function ContainsAdmx(const ADirectory: RawUtf8): Boolean;
-  var
-    Rec: TSearchRec;
-  begin
-    result := False;
-    if (FindFirst(IncludeTrailingPathDelimiter(ADirectory) + '*.admx',
-      faAnyFile, Rec) = 0) then
-    begin
-      result := (Rec.Name <> '.') and (Rec.Name <> '..');
-      SysUtils.FindClose(Rec);
-    end;
-  end;
 {$ENDIF}
 begin
   result := False;
@@ -1120,32 +1174,10 @@ begin
     Exit;
   end;
 
-  // Find the directory that actually contains the *.admx files.
-  Candidate := IncludeTrailingPathDelimiter(ADestination) + 'PolicyDefinitions';
-  if DirectoryExists(Candidate) and ContainsAdmx(Candidate) then
-    ALocalPath := Candidate
-  else if ContainsAdmx(ADestination) then
-    ALocalPath := ADestination
-  else if (FindFirst(IncludeTrailingPathDelimiter(ADestination) + '*',
-    faAnyFile, SearchRec) = 0) then
-  try
-    repeat
-      if (SearchRec.Name = '.') or (SearchRec.Name = '..') then
-        Continue;
-      if ((SearchRec.Attr and faDirectory) <> 0) then
-      begin
-        Candidate := IncludeTrailingPathDelimiter(ADestination) +
-          SearchRec.Name;
-        if ContainsAdmx(Candidate) then
-        begin
-          ALocalPath := Candidate;
-          Break;
-        end;
-      end;
-    until (FindNext(SearchRec) <> 0);
-  finally
-    SysUtils.FindClose(SearchRec);
-  end;
+  // Find the directory that actually contains the *.admx files. smbclient
+  // stores the full path (e.g. ./domain/Policies/PolicyDefinitions/...),
+  // so search recursively instead of only checking one directory level.
+  ALocalPath := FindPolicyDefinitionsDirectory(ADestination);
 
   result := (ALocalPath <> '');
   if not result then
