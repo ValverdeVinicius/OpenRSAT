@@ -88,6 +88,10 @@ type
     fTree: TTreeView;
     fSplitter: TSplitter;
     fRightPanel: TPanel;
+    fSearchPanel: TPanel;
+    fSearchLabel: TLabel;
+    fSearchEdit: TEdit;
+    fSearchClearButton: TButton;
     fPolicyList: TListView;
     fGridSplitter: TSplitter;
     fPolicyTitle: TLabel;
@@ -112,6 +116,9 @@ type
     procedure BuildTree;
     procedure AddCategories(ARoot: TTreeNode; AClass: TADMXPolicyClass);
     procedure FillPolicyList;
+    procedure SearchChanged(Sender: TObject);
+    procedure ClearSearchClick(Sender: TObject);
+    function PolicyLocation(APolicy: TADMXPolicy): RawUtf8;
     procedure TreeChanged(Sender: TObject; Node: TTreeNode);
     procedure PolicyListSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
     procedure PolicyListResize(Sender: TObject);
@@ -403,6 +410,10 @@ begin
     fBrowseButton.OnClick := nil;
   if Assigned(fReloadButton) then
     fReloadButton.OnClick := nil;
+  if Assigned(fSearchEdit) then
+    fSearchEdit.OnChange := nil;
+  if Assigned(fSearchClearButton) then
+    fSearchClearButton.OnClick := nil;
 
   FreeAndNil(fCurrentConfig);
 
@@ -572,10 +583,39 @@ begin
   end;
   with fPolicyList.Columns.Add do
   begin
-    Caption := 'Comment';
-    Width := 160;
+    Caption := 'Location';
+    Width := 240;
   end;
   fPolicyList.OnResize := @PolicyListResize;
+
+  // Search bar above the policy list. It is created after the list because
+  // the LCL aligns the last created alTop control first.
+  fSearchPanel := TPanel.Create(Self);
+  fSearchPanel.Parent := fRightPanel;
+  fSearchPanel.Align := alTop;
+  fSearchPanel.Height := 34;
+  fSearchPanel.BevelOuter := bvNone;
+
+  fSearchClearButton := TButton.Create(Self);
+  fSearchClearButton.Parent := fSearchPanel;
+  fSearchClearButton.Align := alRight;
+  fSearchClearButton.Width := 70;
+  fSearchClearButton.Caption := 'Clear';
+  fSearchClearButton.OnClick := @ClearSearchClick;
+
+  fSearchLabel := TLabel.Create(Self);
+  fSearchLabel.Parent := fSearchPanel;
+  fSearchLabel.Align := alLeft;
+  fSearchLabel.Width := 60;
+  fSearchLabel.Layout := tlCenter;
+  fSearchLabel.Caption := 'Search:';
+
+  fSearchEdit := TEdit.Create(Self);
+  fSearchEdit.Parent := fSearchPanel;
+  fSearchEdit.Align := alClient;
+  fSearchEdit.TextHint :=
+    'Search all settings by name, description, category or element...';
+  fSearchEdit.OnChange := @SearchChanged;
 
   fElementPanel := TPanel.Create(Self);
   fElementPanel.Parent := fScrollBox;
@@ -748,6 +788,10 @@ begin
     fBrowseButton.Enabled := not AValue;
   if Assigned(fReloadButton) then
     fReloadButton.Enabled := not AValue;
+  if Assigned(fSearchEdit) then
+    fSearchEdit.Enabled := not AValue;
+  if Assigned(fSearchClearButton) then
+    fSearchClearButton.Enabled := not AValue;
   if Assigned(fApplyButton) then
     fApplyButton.Enabled := not AValue;
   if Assigned(fTree) then
@@ -961,11 +1005,13 @@ procedure TFrmGPOPolicyEditor.FillPolicyList;
 var
   i: Integer;
   Policy: TADMXPolicy;
-  Item: TListItem;
+  Item, CurrentItem: TListItem;
   Side: TADMXPolicyClass;
-  CategoryName: RawUtf8;
+  CategoryName, Query: RawUtf8;
   State: TADMXPolicyState;
   Count: Integer;
+  SearchMode: Boolean;
+  SelectedPolicy: TADMXPolicy;
 
   function PolicyStateText(APolicy: TADMXPolicy): RawUtf8;
   begin
@@ -976,6 +1022,12 @@ var
 begin
   fLoading := True;
   Count := 0;
+  CurrentItem := nil;
+  SelectedPolicy := fCurrentPolicy;
+  Query := '';
+  if Assigned(fSearchEdit) then
+    Query := RawUtf8(Trim(fSearchEdit.Text));
+  SearchMode := (Query <> '');
   try
     fPolicyList.Items.BeginUpdate;
     try
@@ -985,29 +1037,99 @@ begin
       for i := 0 to fTemplates.PolicyCount - 1 do
       begin
         Policy := fTemplates.GetPolicy(i);
-        if (Policy.PolicyClass <> Side) then
-          Continue;
-        if (CategoryName <> '') and
-           not SameText(Policy.ParentCategory, CategoryName) then
-          Continue;
+        if SearchMode then
+        begin
+          // Search across all templates and both Computer/User sides.
+          if not fTemplates.PolicyMatchesSearch(Policy, Query) then
+            Continue;
+        end
+        else
+        begin
+          if (Policy.PolicyClass <> Side) then
+            Continue;
+          if (CategoryName <> '') and
+             not SameText(Policy.ParentCategory, CategoryName) then
+            Continue;
+        end;
         Item := fPolicyList.Items.Add;
         Item.Caption := string(ADMXPolicyText(Policy));
         Item.SubItems.Add(string(PolicyStateText(Policy)));
-        Item.SubItems.Add('');
+        Item.SubItems.Add(string(PolicyLocation(Policy)));
         Item.Data := Policy;
+        if (Policy = SelectedPolicy) then
+          CurrentItem := Item;
         Inc(Count);
       end;
+      if Assigned(CurrentItem) then
+        fPolicyList.Selected := CurrentItem;
     finally
       fPolicyList.Items.EndUpdate;
     end;
 
-    if (Count = 0) then
+    if SearchMode then
+    begin
+      if (Count = 0) then
+        fStatusLabel.Caption := FormatUtf8('No settings match "%".', [Query])
+      else
+        fStatusLabel.Caption := FormatUtf8('% setting(s) match "%".',
+          [Count, Query]);
+    end
+    else if (Count = 0) then
       fStatusLabel.Caption := 'No settings in the selected node.'
     else
       fStatusLabel.Caption := FormatUtf8('% setting(s) shown', [Count]);
   finally
     fLoading := False;
   end;
+
+  if Assigned(SelectedPolicy) and not Assigned(CurrentItem) then
+    LoadPolicy(nil);
+end;
+
+function TFrmGPOPolicyEditor.PolicyLocation(APolicy: TADMXPolicy): RawUtf8;
+var
+  Category: TADMXCategory;
+  Path: RawUtf8;
+begin
+  result := '';
+  if not Assigned(APolicy) then
+    Exit;
+  if (APolicy.PolicyClass = apcUser) then
+    result := 'User Configuration'
+  else
+    result := 'Computer Configuration';
+  if not Assigned(fTemplates) then
+    Exit;
+  Category := fTemplates.FindCategory(APolicy.ParentCategory);
+  if Assigned(Category) then
+  begin
+    Path := fTemplates.CategoryPath(Category);
+    if (Path <> '') then
+      result := result + ' \ Administrative Templates \ ' + Path;
+  end;
+end;
+
+procedure TFrmGPOPolicyEditor.SearchChanged(Sender: TObject);
+begin
+  if fLoading then
+    Exit;
+  FillPolicyList;
+end;
+
+procedure TFrmGPOPolicyEditor.ClearSearchClick(Sender: TObject);
+var
+  Handler: TNotifyEvent;
+begin
+  if not Assigned(fSearchEdit) or (fSearchEdit.Text = '') then
+    Exit;
+  Handler := fSearchEdit.OnChange;
+  fSearchEdit.OnChange := nil;
+  try
+    fSearchEdit.Text := '';
+  finally
+    fSearchEdit.OnChange := Handler;
+  end;
+  FillPolicyList;
 end;
 
 procedure TFrmGPOPolicyEditor.TreeChanged(Sender: TObject; Node: TTreeNode);

@@ -25,6 +25,7 @@ uses
   XMLRead,
   mormot.core.base,
   mormot.core.text,
+  mormot.core.unicode,
   ugpocore,
   ugpregpol;
 
@@ -165,6 +166,7 @@ type
     function ResolveText(const AValue: RawUtf8): RawUtf8;
     function PresentationLabel(const APresentationID, AElementID: RawUtf8): RawUtf8;
     function PresentationDefault(const APresentationID, AElementID: RawUtf8): RawUtf8;
+    function PolicySearchText(APolicy: TADMXPolicy): RawUtf8;
   public
     constructor Create;
     destructor Destroy; override;
@@ -201,6 +203,17 @@ type
     /// written so that the Group Policy client removes the old value.
     function ApplyPolicy(APol: TGPRegPol; APolicy: TADMXPolicy;
       AState: TADMXPolicyState; AConfig: TADMXPolicyConfig): Boolean;
+
+    /// Display path of a category, from its root parent to the category
+    /// itself ("Parent \ Child"). Returns '' when ACategory is nil.
+    function CategoryPath(ACategory: TADMXCategory): RawUtf8;
+
+    /// True when APolicy matches every whitespace-separated term of AQuery.
+    /// The search covers the display name, technical name, explanation,
+    /// element labels, enum item labels and the parent category path. It is
+    /// case- and accent-insensitive. An empty query matches every policy.
+    function PolicyMatchesSearch(APolicy: TADMXPolicy;
+      const AQuery: RawUtf8): Boolean;
   end;
 
 /// Text used in the interface for a policy state.
@@ -1690,6 +1703,109 @@ begin
     end;
   end;
 
+  result := True;
+end;
+
+function TADMXTemplates.CategoryPath(ACategory: TADMXCategory): RawUtf8;
+var
+  Current: TADMXCategory;
+  Segment: RawUtf8;
+  Depth: Integer;
+begin
+  result := '';
+  Current := ACategory;
+  Depth := 0;
+  while Assigned(Current) and (Depth < 64) do
+  begin
+    Segment := ADMXCategoryText(Current);
+    if (Segment <> '') then
+    begin
+      if (result <> '') then
+        result := Segment + ' \ ' + result
+      else
+        result := Segment;
+    end;
+    if (Current.ParentName = '') then
+      Break;
+    Current := FindCategory(Current.ParentName);
+    Inc(Depth);
+  end;
+end;
+
+function TADMXTemplates.PolicySearchText(APolicy: TADMXPolicy): RawUtf8;
+var
+  i, j: Integer;
+  Category: TADMXCategory;
+  Element: TADMXElement;
+begin
+  result := '';
+  if not Assigned(APolicy) then
+    Exit;
+
+  result := ADMXPolicyText(APolicy) + #10 + APolicy.Name + #10 + APolicy.Explain;
+  Category := FindCategory(APolicy.ParentCategory);
+  if Assigned(Category) then
+    result := result + #10 + CategoryPath(Category) + #10 + Category.Name +
+      #10 + Category.Explain;
+  for i := 0 to High(APolicy.Elements) do
+  begin
+    Element := APolicy.Elements[i];
+    result := result + #10 + Element.LabelText + #10 + Element.ID;
+    for j := 0 to High(Element.EnumItems) do
+      result := result + #10 + Element.EnumItems[j].DisplayName;
+  end;
+end;
+
+function NextSearchTerm(var AText: RawUtf8; out ATerm: RawUtf8): Boolean;
+var
+  StartPos, EndPos, Len: Integer;
+begin
+  result := False;
+  ATerm := '';
+  Len := Length(AText);
+  StartPos := 1;
+  while (StartPos <= Len) and (AText[StartPos] in [' ', #9, #10, #13]) do
+    Inc(StartPos);
+  if (StartPos > Len) then
+  begin
+    AText := '';
+    Exit;
+  end;
+  EndPos := StartPos;
+  while (EndPos <= Len) and not (AText[EndPos] in [' ', #9, #10, #13]) do
+    Inc(EndPos);
+  ATerm := Copy(AText, StartPos, EndPos - StartPos);
+  if (EndPos > Len) then
+    AText := ''
+  else
+    AText := Copy(AText, EndPos + 1, MaxInt);
+  result := True;
+end;
+
+function TADMXTemplates.PolicyMatchesSearch(APolicy: TADMXPolicy;
+  const AQuery: RawUtf8): Boolean;
+var
+  Haystack, Remaining, RawTerm, Term: RawUtf8;
+begin
+  result := False;
+  if not Assigned(APolicy) then
+    Exit;
+  Remaining := TrimUtf8(AQuery);
+  if (Remaining = '') then
+    Exit(True);
+
+  // UpperCaseU folds case and removes WinAnsi/Latin accents, so searching
+  // "configuracao" also finds the accented form "Configuracao".
+  Haystack := UpperCaseU(PolicySearchText(APolicy));
+  RawTerm := '';
+  while NextSearchTerm(Remaining, RawTerm) do
+  begin
+    Term := UpperCaseU(RawTerm);
+    if (Term = '') then
+      Continue;
+    if (Pos(Term, Haystack) = 0) then
+      Exit;
+  end;
   result := True;
 end;
 

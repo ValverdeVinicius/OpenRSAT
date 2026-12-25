@@ -32,6 +32,11 @@ type
     procedure ApplyPolicy_NotConfiguredWritesDeleteDirectives;
     procedure ApplyPolicy_ListWritesPrefixAndDeleteValues;
     procedure LoadPolicyConfig_RoundTrip;
+    procedure CategoryPath_ReturnsParentChain;
+    procedure PolicyMatchesSearch_MatchesNameExplainAndElements;
+    procedure PolicyMatchesSearch_MatchesCategoryPath;
+    procedure PolicyMatchesSearch_RequiresAllTerms;
+    procedure PolicyMatchesSearch_IgnoresCaseAndAccents;
   end;
 
 implementation
@@ -77,7 +82,7 @@ const
     '      <string id="TestCategory">Test Category</string>' + #10 +
     '      <string id="TestSub">Test Subcategory</string>' + #10 +
     '      <string id="TestSimple">Test Simple Policy</string>' + #10 +
-    '      <string id="TestSimpleExplain">This is a simple test policy.</string>' + #10 +
+    '      <string id="TestSimpleExplain">This is a simple test policy. Configura&#231;&#227;o e seguran&#231;a.</string>' + #10 +
     '      <string id="TestElements">Test Elements Policy</string>' + #10 +
     '      <string id="TestElementsExplain">This policy has elements.</string>' + #10 +
     '      <string id="Bool1">Enable the boolean</string>' + #10 +
@@ -357,6 +362,107 @@ begin
     Loaded.Free;
     Config.Free;
     Pol.Free;
+    Templates.Free;
+  end;
+end;
+
+procedure TUnitTestADMXTemplates.CategoryPath_ReturnsParentChain;
+var
+  Templates: TADMXTemplates;
+  Category: TADMXCategory;
+begin
+  if not WriteFixture then
+    raise Exception.Create('Unable to write the ADMX fixture');
+  Templates := LoadTemplates;
+  try
+    Category := Templates.FindCategory('TestSub');
+    Check(Assigned(Category));
+    CheckEqual(Templates.CategoryPath(Category),
+      RawUtf8('Test Category \ Test Subcategory'));
+    CheckEqual(Templates.CategoryPath(nil), RawUtf8(''));
+  finally
+    Templates.Free;
+  end;
+end;
+
+procedure TUnitTestADMXTemplates.PolicyMatchesSearch_MatchesNameExplainAndElements;
+var
+  Templates: TADMXTemplates;
+  Simple, Elements: TADMXPolicy;
+begin
+  if not WriteFixture then
+    raise Exception.Create('Unable to write the ADMX fixture');
+  Templates := LoadTemplates;
+  try
+    Simple := Templates.FindPolicy('TestSimple');
+    Elements := Templates.FindPolicy('TestElements');
+
+    Check(Templates.PolicyMatchesSearch(Simple, 'simple policy'));
+    Check(Templates.PolicyMatchesSearch(Simple, 'TestSimple'));
+    Check(Templates.PolicyMatchesSearch(Elements, 'has elements'));
+    Check(Templates.PolicyMatchesSearch(Elements, 'Enable the boolean'));
+    Check(Templates.PolicyMatchesSearch(Elements, 'First'));
+    Check(not Templates.PolicyMatchesSearch(Simple, 'boolean'));
+  finally
+    Templates.Free;
+  end;
+end;
+
+procedure TUnitTestADMXTemplates.PolicyMatchesSearch_MatchesCategoryPath;
+var
+  Templates: TADMXTemplates;
+  Simple: TADMXPolicy;
+begin
+  if not WriteFixture then
+    raise Exception.Create('Unable to write the ADMX fixture');
+  Templates := LoadTemplates;
+  try
+    Simple := Templates.FindPolicy('TestSimple');
+    Check(Templates.PolicyMatchesSearch(Simple, 'Test Subcategory'));
+    Check(Templates.PolicyMatchesSearch(Simple, 'TestSub'));
+  finally
+    Templates.Free;
+  end;
+end;
+
+procedure TUnitTestADMXTemplates.PolicyMatchesSearch_RequiresAllTerms;
+var
+  Templates: TADMXTemplates;
+  Simple, Elements: TADMXPolicy;
+begin
+  if not WriteFixture then
+    raise Exception.Create('Unable to write the ADMX fixture');
+  Templates := LoadTemplates;
+  try
+    Simple := Templates.FindPolicy('TestSimple');
+    Elements := Templates.FindPolicy('TestElements');
+
+    Check(Templates.PolicyMatchesSearch(Elements, 'elements boolean'));
+    Check(not Templates.PolicyMatchesSearch(Elements, 'elements simple'));
+    Check(Templates.PolicyMatchesSearch(Simple, 'simple missing') = False);
+    Check(Templates.PolicyMatchesSearch(Simple, '   '));
+    Check(Templates.PolicyMatchesSearch(nil, 'simple') = False);
+  finally
+    Templates.Free;
+  end;
+end;
+
+procedure TUnitTestADMXTemplates.PolicyMatchesSearch_IgnoresCaseAndAccents;
+var
+  Templates: TADMXTemplates;
+  Simple: TADMXPolicy;
+begin
+  if not WriteFixture then
+    raise Exception.Create('Unable to write the ADMX fixture');
+  Templates := LoadTemplates;
+  try
+    Simple := Templates.FindPolicy('TestSimple');
+    // The explanation contains "Configuracao e seguranca" with accents via
+    // XML character references.
+    Check(Templates.PolicyMatchesSearch(Simple, 'configuracao'));
+    Check(Templates.PolicyMatchesSearch(Simple, 'SEGURANCA'));
+    Check(Templates.PolicyMatchesSearch(Simple, 'SIMPLE'));
+  finally
     Templates.Free;
   end;
 end;
